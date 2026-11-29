@@ -1,8 +1,10 @@
 # Guia de Execução e Responsabilidades da Equipe
 
-Este documento define o escopo técnico, os arquivos de responsabilidade exclusiva, a ordem de dependências e as regras de negócio de cada integrante no projeto **Auditoria de Notas Fiscais**.
+Este documento registra o escopo técnico, os arquivos, as dependências e o andamento de cada entrega no projeto **Auditoria de Notas Fiscais**.
 
-> **Regra de Ouro de Versionamento (Git):** Cada integrante deve atuar **exclusivamente** nos arquivos designados à sua função para evitar conflitos de *merge*. Crie uma branch própria a partir da `main` (ex.: `feat/integrante-3-desktop`) e abra um *Pull Request* ao finalizar.
+> **Versionamento.** Trabalhe nos arquivos da sua função e coordene as alterações nos arquivos compartilhados conforme a ordem de execução. Crie uma branch própria a partir da `main` (por exemplo, `feat/integrante-3-desktop`) e abra um pull request ao finalizar.
+
+Registre mudanças de responsável, estado ou pendências na seção do integrante abaixo e na [tabela do README](README.md#divisão-por-integrante). Siga o protocolo do [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -18,7 +20,10 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ## 2. Detalhamento por Integrante
 
-### Integrante 1 — Banco de Dados Relacional (Concluído)
+### Integrante 1 — Banco de Dados Relacional
+
+* **Responsável** — Deivison Oliveira da Silva.
+* **Estado** — **Pronto**. O commit `ab88024` incluiu o banco populado e o script de carga. O commit `c4f1a4c` registra o responsável. A verificação do SQLite confirmou a integridade do banco, as chaves estrangeiras e 15.000 notas fiscais.
 * **Arquivos:** `database/db_relacional` e `database/scripts/*`
 * **Responsabilidades:**
   * Criar e popular o banco SQLite chamado exatamente **`db_relacional`** (sem extensão) antes do início das demais tarefas.
@@ -27,7 +32,10 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ---
 
 ### Integrante 2 — Infraestrutura Docker e Carga Inicial no Elasticsearch
-* **Arquivos:** `infra/docker-compose.yml` e `src/integracao/integrador.py`
+
+* **Responsável** — Mateus Almeida.
+* **Estado** — **Pronto**. Mateus entregou a infraestrutura, os scripts de inicialização, a configuração compartilhada, o servidor HTTP e a documentação do mapping em `8e46051`. Moisés Ferreira implementou a carga inicial no integrador em `54a0522`. A configuração do Compose passou na validação e a carga preparou 15.000 documentos com um cliente Elasticsearch simulado. A indexação em um Elasticsearch ativo segue por verificar.
+* **Arquivos:** `infra/`, `src/config.py`, `src/aplicacao/servidor.py` e `src/integracao/integrador.py` (carga inicial SQLite → Elasticsearch)
 * **Responsabilidades:**
   1. **Subir o Elasticsearch:** Configurar e executar o `infra/docker-compose.yml` para disponibilizar o Elasticsearch na rede local (`http://localhost:9200`).
   2. **Carga Inicial:** Assim que o `db_relacional` estiver disponível em `database/`, executar `src/integracao/integrador.py` para realizar a primeira indexação dos dados no Elasticsearch, utilizando as classes/funções de `src/persistencia/odm.py`.
@@ -41,15 +49,23 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ---
 
 ### Integrante 3 — Interface Desktop MVC e Camada CRUD Relacional (SQL Puro)
-* **Arquivos:** `src/persistencia/orm.py` e `src/aplicacao/desktop_mvc.py`
+
+* **Responsável** — Thiago Nascente Borges.
+* **Estado** — **Pronto**. A interface Tkinter segue MVC e usa o CRUD em SQL puro já disponível em `orm.py` para participantes, produtos, notas fiscais e itens. Os testes do desktop cobrem os quatro cadastros, filtros, paginação, vínculos e a confirmação de exclusão. O aplicativo também abriu as quatro abas com o banco do projeto. [Relatório de Thiago Nascente Borges](docs/thiago-nascente-borges.md)
+* **Arquivos** — `src/persistencia/orm.py`, `src/aplicacao/desktop_mvc.py`, `src/aplicacao/desktop/` e `tests/test_desktop_mvc.py`.
 * **Responsabilidades:**
   1. **Camada de Persistência (`src/persistencia/orm.py`):** Implementar as funções `create`, `read`, `update` e `delete` para `Participante`, `Produto`, `NotaFiscal` e `ItemNota`.
      * **Restrição obrigatória:** Nesta etapa, **não utilize ORM (SQLAlchemy)**. Escreva cada consulta em **SQL puro** usando `sqlite3` (a conversão para ORM será feita posteriormente pelo Integrante 4).
   2. **Interface Desktop (`src/aplicacao/desktop_mvc.py`):** Construir uma aplicação desktop (Tkinter ou PyQt) seguindo rigorosamente o padrão arquitetural **MVC (Model-View-Controller)** que consuma exclusivamente as funções de `src/persistencia/orm.py` para realizar o CRUD no `db_relacional`.
+* **Execução** — `python -m src.aplicacao.desktop_mvc`.
+* **Testes do desktop** — `python -m pytest tests/test_desktop_mvc.py`.
 
 ---
 
 ### Integrante 4 — Migração para ORM (SQLAlchemy) e ODM (`elasticsearch-dsl`)
+
+* **Responsável** — A confirmar.
+* **Estado** — **Pendente**. Os modelos SQLAlchemy e o mapping `elasticsearch-dsl` existem. Falta migrar as operações de CRUD, que usam `sqlite3` e chamadas diretas ao Elasticsearch, preservando o contrato atual.
 * **Arquivos:** `src/persistencia/orm.py` e `src/persistencia/odm.py`
 * **Dependência:** Atua após os Integrantes 3 e 5 implementarem as operações CRUD iniciais com SQL e queries em *hardcode*.
 * **Responsabilidades:**
@@ -60,7 +76,10 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ---
 
 ### Integrante 5 — Backend API REST JSON e Camada CRUD Documental
-* **Arquivos:** `src/persistencia/odm.py` e `src/aplicacao/api_rest.py`
+
+* **Responsável** — A confirmar.
+* **Estado** — **Parcial**. O CRUD documental e a página-base `/crud` estão implementados. Falta expor os endpoints REST para conectar a página às operações de persistência.
+* **Arquivos:** `src/persistencia/odm.py`, `src/aplicacao/api_rest.py` e `src/aplicacao/crud_web/`
 * **Responsabilidades:**
   1. **Camada de Persistência Documental (`src/persistencia/odm.py`):** Implementar as funções CRUD (`create_nota_doc`, `read_notas_doc`, `update_nota_doc`, `delete_nota_doc`) escrevendo inicialmente as queries de busca, inserção, atualização e remoção no Elasticsearch (que serão posteriormente convertidas para ODM pelo Integrante 4).
   2. **API REST JSON (`src/aplicacao/api_rest.py`):** Criar uma API HTTP (ex.: FastAPI) acessível na rede local que exponha endpoints REST (`POST`, `GET`, `PUT`, `DELETE`) para manipulação das notas fiscais no Elasticsearch, utilizando **obrigatoriamente** as funções de `src/persistencia/odm.py`.
@@ -68,7 +87,10 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ---
 
 ### Integrante 6 — Testes Unitários das Camadas de Persistência
-* **Arquivo:** `tests/test_persistencia.py`
+
+* **Responsável** — A confirmar.
+* **Estado** — **Pendente**. `tests/test_persistencia.py` contém o roteiro e `tests/schema_teste.sql` contém o esquema de teste. Falta implementar os casos automatizados da suíte de CRUD, integridade e validação das duas camadas. Os testes da interface desktop estão registrados na entrega do integrante 3.
+* **Arquivos:** `tests/test_persistencia.py` e `tests/schema_teste.sql`
 * **Responsabilidades:**
   1. Escrever uma suíte de testes unitários automatizados utilizando **`pytest`** para comprovar que `src/persistencia/orm.py` e `src/persistencia/odm.py` respeitam a modelagem e as restrições do banco.
   2. Como os contratos das funções (`create`, `read`, `update`, `delete`) já estão definidos em `orm.py` e `odm.py`, os testes podem ser escritos imediatamente e executados tanto sobre a versão SQL/Query pura quanto após a refatoração ORM/ODM do Integrante 4.
@@ -84,6 +106,9 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ---
 
 ### Integrante 7 — Middleware Integrador e Saneamento de Dados
+
+* **Responsável** — Moisés Ferreira.
+* **Estado** — **Parcial**. Em `54a0522` (autor no Git: `Moises Protazio`), foi implementada a carga inicial SQLite → Elasticsearch com `id_nota` como `_id` e preparado o ponto de entrada para a normalização. `normalizar_nota` com a normalização ativada e `sincronizar_elastic_para_relacional` ainda lançam `NotImplementedError`. Falta concluir esses fluxos e a sincronização incremental.
 * **Arquivo:** `src/integracao/integrador.py`
 * **Responsabilidades:**
   1. Completar o pipeline de sincronização bidirecional/incremental entre o banco relacional (`db_relacional`) e o Elasticsearch.
@@ -92,18 +117,21 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
      * **Produtos (`gtin`):** Validar tamanho (`8`, `12`, `13` ou `14` dígitos) e limpar espaços/caracteres inválidos.
      * **Textos (`nome` e `nome_produto`):** Padronizar caixa, espaços extras e acentuação.
      * **Numéricos e Datas:** Converter `quantidade` e `valor_unitario` (armazenados como `VARCHAR` no SQLite) para `float` e padronizar `data_emissao`.
-  3. **Prevenção de duplicatas:** Utilizar o `id_nota` como identificador único (`_id`) no Elasticsearch para que reexecuções do integrador atualizem o documento existente em vez de duplicá-lo.
+  3. **Prevenção de duplicatas:** Usar `id_nota` como `_id` estável, como na carga inicial, e garantir que reexecuções da sincronização incremental atualizem os registros existentes.
 
 ---
 
 ### Integrante 8 — Interface de Busca do Auditor (`RapidFuzz` + Filtros + Exportação)
-* **Arquivo:** `src/aplicacao/busca_auditoria.py`
+
+* **Responsável** — Mateus Almeida.
+* **Estado** — **Pronto**. Mateus Almeida implementou a página `/busca`, o filtro temporal, o refinamento, o resumo e a exportação JSON em `8e46051`. A execução com um Elasticsearch ativo segue por verificar.
+* **Arquivos:** `src/aplicacao/busca_auditoria.py` e `src/aplicacao/busca/`
 * **Objetivo:** Responder às perguntas-chave da auditoria: **"Quem"** (vendedor/comprador), **"Quanto"** (valor total) e **"Quando"** (data da transação).
 * **Responsabilidades:**
   * **Etapa A — Busca por Similaridade e Filtro Temporal:**
     1. Fornecer um campo de entrada onde o auditor digita um termo de busca.
     2. Consultar os documentos no Elasticsearch via cláusula `match` e aplicar `from rapidfuzz import process` utilizando **`_weighted_scorer`** para ranquear e retornar apenas os termos mais semelhantes.
-    3. **Colunas de busca configuráveis:** A busca deve ocorrer exclusivamente nas colunas de texto curto: `nome` (`participante`), `documento` (`participante`), `nome_produto` (`produto`) e `gtin` (`produto`). Mantenha essa lista de campos em uma constante no topo do arquivo para fácil adição/remoção.
+    3. **Colunas de busca configuráveis:** A busca deve ocorrer exclusivamente nas colunas de texto curto: `nome` (`participante`), `documento` (`participante`), `nome_produto` (`produto`) e `gtin` (`produto`). Mantenha a lista em `COLUNAS_BUSCA`, no arquivo `src/aplicacao/busca/config_busca.py`.
     4. **Filtro de data opcional:** Permitir informar um intervalo entre data inicial $x$ e data final $y$. Caso $x = y$, filtrar apenas os documentos daquela data exata.
   * **Etapa B — Refinamento, Resumo e Download:**
     1. Exibir na tela os termos/itens recuperados na Etapa A para que o auditor possa **desmarcar/remover** aqueles que não lhe interessam.
@@ -129,10 +157,10 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ## 4. Atualizações da versão mesclada (leia antes de começar)
 
-* **Comandos atuais:** `infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`), `python -m src.integracao.integrador`, `python -m src.aplicacao.servidor`, `pytest`.
+* **Comandos atuais** — `bash infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`), `python -m src.integracao.integrador` e `python -m src.aplicacao.servidor`. Os casos automatizados da suíte de persistência ainda estão pendentes.
 * **Configuração:** `src/config.py` (banco, URL/índice do Elastic, porta). Os módulos leem `config.X` na hora da chamada.
 * **Carga relacional → Elastic:** apaga o índice e recria do zero a cada execução (vale só o que vem do relacional).
-* **orm.py / odm.py:** o CRUD já existe com SQL/queries diretas (integrantes 3 e 5 só consomem). O integrante 4 mantém nomes, parâmetros e retornos ao refatorar. Funções do odm: `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc`, `create_notas_doc_em_lote`.
-* **Integrante 7 — normalização:** implementar em `normalizar_nota(doc, desativar_normalizacao=True)`. O parâmetro `desativar_normalizacao` deve existir sempre: **True = não normaliza; só normaliza quando for False**. Hoje a carga roda com True (dados crus). Também é do integrante 7 o sentido Elastic → relacional (`sincronizar_elastic_para_relacional`).
+* **`orm.py` e `odm.py`** — o CRUD já existe com SQL e chamadas diretas ao Elasticsearch. As interfaces dos integrantes 3 e 5 consomem esse contrato, que o integrante 4 deve preservar. O `odm.py` expõe `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc` e `create_notas_doc_em_lote`.
+* **Integrante 7 — normalização** — mantenha o parâmetro `desativar_normalizacao` em `normalizar_nota`. Use `True` para preservar os dados de origem e `False` para aplicar a normalização. A carga atual roda com `True`. A opção `--normalizar` e o sentido inverso ainda acionam funções pendentes.
 * **Páginas web:** `/crud` (integrante 5) e `/busca` (integrante 8) são URLs distintas servidas por `src/aplicacao/servidor.py`.
 * **Mapping:** documentado no `README.md` e no topo de `src/persistencia/odm.py`.

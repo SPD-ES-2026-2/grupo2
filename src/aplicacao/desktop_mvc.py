@@ -1,20 +1,19 @@
-"""
-Integrante 3: Interface Desktop (Tkinter ou PyQt) seguindo o padrão MVC para o CRUD no banco
-relacional, consumindo EXCLUSIVAMENTE src/persistencia/orm.py (sem ORM, sem SQL aqui).
-Execute na raiz:  python -m src.aplicacao.desktop_mvc
+"""Ponto de entrada do CRUD desktop do banco relacional."""
 
-Arquivos do integrante 3: este e a pasta src/aplicacao/desktop/ (models/, views/, controllers/).
-Funções disponíveis em orm.py: create_/update_/delete_ de participante, produto, nota_fiscal,
-item_nota; read_participantes, read_produtos, read_notas_fiscais, read_nota_fiscal_completa,
-read_itens_nota etc. Trate orm.ErroIntegridade com mensagem amigável.
-Telas sugeridas: Participantes, Produtos, Notas fiscais (com itens: N:N via item_nota).
-Não edite orm.py (é do 4 depois): peça ao grupo.
-"""
+import tkinter as tk
+
+from src.aplicacao.desktop.controllers.controlador_principal import ControladorPrincipal
+from src.aplicacao.desktop.views.janela_principal import JanelaPrincipal
+
+
+def montar_aplicacao(raiz: tk.Tk) -> JanelaPrincipal:
+    return JanelaPrincipal(raiz, ControladorPrincipal())
 
 
 def main() -> None:
-    # TODO (integrante 3): criar a janela raiz, instanciar controllers e iniciar o mainloop.
-    raise NotImplementedError("Integrante 3: implemente a interface desktop.")
+    raiz = tk.Tk()
+    montar_aplicacao(raiz)
+    raiz.mainloop()
 
 
 if __name__ == "__main__":

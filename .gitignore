@@ -9,5 +9,12 @@ venv/
 .vscode/
 .idea/
 
-# Arquivos de dados pesados (gerados localmente pelos scripts)
-database/*.json
+# Banco populado e insumos de população
+!/database/db_relacional
+!/database/scripts/popular_banco.py
+!/database/resultado_distintos_limpo.json
+
+# Arquivos auxiliares do SQLite
+/database/db_relacional-journal
+/database/db_relacional-wal
+/database/db_relacional-shm
