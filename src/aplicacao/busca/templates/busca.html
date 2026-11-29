@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Busca: quem, quanto e quando</title>
+<link rel="stylesheet" href="/busca/static/busca.css">
+</head>
+<body>
+<main>
+  <h1>Busca de notas fiscais</h1>
+
+  <section id="etapa-a">
+    <form id="form-busca">
+      <label>Nome (participante, documento, produto ou GTIN)
+        <input id="termo" type="text" required autofocus placeholder="Ex.: Maria do Carmo">
+      </label>
+      <div class="linha">
+        <label>Data inicial (opcional) <input id="data-ini" type="date"></label>
+        <label>Data final (opcional) <input id="data-fim" type="date"></label>
+      </div>
+      <p class="dica">Datas iguais = apenas aquele dia. Em branco = sem filtro de data.</p>
+      <button type="submit">Buscar</button>
+    </form>
+    <p id="msg-a" class="msg" role="status"></p>
+  </section>
+
+  <section id="etapa-b" hidden>
+    <h2>Elementos encontrados</h2>
+    <p class="dica">Clique em um elemento para retirá-lo (clique de novo para recolocar).</p>
+    <div id="candidatos"></div>
+    <div class="barra">
+      <span id="contador"></span>
+      <button id="btn-nova" type="button" class="sec">Nova busca</button>
+      <button id="btn-avancar" type="button">Avançar</button>
+    </div>
+    <p id="msg-b" class="msg" role="status"></p>
+  </section>
+
+  <section id="etapa-c" hidden>
+    <h2>Documentos encontrados</h2>
+    <p id="resumo" class="resumo"></p>
+    <div class="barra">
+      <button id="btn-voltar" type="button" class="sec">Voltar</button>
+      <button id="btn-download" type="button">Baixar documentos (JSON)</button>
+    </div>
+    <div class="tabela-wrap">
+      <table>
+        <thead><tr><th>Nota</th><th>Data</th><th>Vendedor</th><th>Comprador</th><th>Itens</th><th>Valor</th></tr></thead>
+        <tbody id="tabela"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="/busca/static/busca.js"></script>
+</body>
+</html>

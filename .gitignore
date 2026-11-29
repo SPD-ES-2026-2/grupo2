@@ -11,5 +11,3 @@ venv/
 
 # Arquivos de dados pesados (gerados localmente pelos scripts)
 database/*.json
-# Descomente a linha abaixo caso o db_relacional ultrapasse 50MB no GitHub:
-# database/db_relacional

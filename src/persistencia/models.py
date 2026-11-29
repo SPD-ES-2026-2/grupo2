@@ -11,8 +11,9 @@ from pathlib import Path
 from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String, create_engine
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-DB_PATH = BASE_DIR / "database" / "db_relacional"
+from src.config import BASE_DIR, DB_RELACIONAL_PATH
+
+DB_PATH = DB_RELACIONAL_PATH  # database/db_relacional (configurável em src/config.py)
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
 engine = create_engine(DATABASE_URL, echo=False, future=True)

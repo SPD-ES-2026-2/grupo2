@@ -1,59 +1,277 @@
 """
 Camada de persistência orientada a documentos (Elasticsearch).
-- Integrante 5: Cria as funções CRUD (create, read, update, delete) para a API REST.
-- Integrante 4: Garante o uso da biblioteca ODM (elasticsearch-dsl) com Document e InnerDoc.
+- Mapping: classes do elasticsearch-dsl abaixo (FONTE ÚNICA do mapping e dos analyzers).
+- Integrante 5: CRUD documental (create_nota_doc, read_notas_doc, update_nota_doc, delete_nota_doc)
+  escrito com queries "na mão" (client oficial).
+- Integrante 4: converte as queries para o ODM (Document / Search / .save() / .update() / .delete())
+  MANTENDO nomes, parâmetros e retornos.
+
+Estrutura do documento (1 documento = 1 nota fiscal; _id = id_nota como string):
+
+    notas_fiscais_auditoria
+    ├── id_nota          keyword   (null se a nota nasceu no Elastic)
+    ├── origem           keyword   "relacional" | "elastico"
+    ├── data_emissao     date      yyyy-MM-dd
+    ├── valor_total      double
+    ├── vendedor         object ┐ (ParticipanteDoc)
+    ├── comprador        object ┘
+    │     ├── id_participante  keyword
+    │     ├── nome             text (sem acento) + .keyword + .ngram        [TEXTO]
+    │     ├── documento        keyword + .digitos + .ngram                   [CÓDIGO]
+    │     └── tipo_pessoa      keyword   'PF' | 'PJ'  (preenchido pelo integrante 7)
+    └── itens            nested (ItemNotaDoc)
+          ├── id_produto       keyword
+          ├── nome_produto     text (sem acento) + .keyword + .ngram        [TEXTO]
+          ├── gtin             keyword + .digitos + .ngram                   [CÓDIGO]
+          ├── unidade          keyword
+          └── quantidade, valor_unitario, valor_total   double
+
+"dynamic": "strict" -> campo fora do mapping é rejeitado (garante conformidade com a modelagem).
+
+TEXTO : minúsculas + sem acento; .keyword guarda o valor original; .ngram tolera erro de digitação.
+CÓDIGO: keyword com o valor original; .digitos = só dígitos (ignora . - / espaços e prefixos
+        como "CNPJ:"); .ngram sobre os dígitos.
+
+Regras:
+  * _id = id_nota -> reinserir o mesmo id_nota SOBRESCREVE (não duplica).
+  * Nota criada só no Elastic: _id automático, id_nota = None, origem = "elastico"
+    (o integrante 7 leva essas notas ao relacional).
+  * refresh=False é mais rápido em cargas; use True quando a leitura seguinte precisa ver a escrita.
 """
+from elasticsearch import NotFoundError, helpers
+from elasticsearch_dsl import (Date, Document, Double, InnerDoc, Keyword, MetaField, Nested, Object,
+                               Text, analyzer, char_filter, connections, normalizer, tokenizer)
 
-from elasticsearch_dsl import Date, Document, Float, InnerDoc, Keyword, Nested, Text, connections
+from src import config
 
-ES_HOST = "http://localhost:9200"
-INDEX_NAME = "notas_fiscais_auditoria"
-
-
-def conectar_elastic(host: str = ES_HOST) -> None:
-    connections.create_connection(hosts=[host])
+ES_HOST = config.ES_URL          # compatibilidade; o valor efetivo é lido de config na conexão
+INDEX_NAME = config.ES_INDEX     # nome padrão do índice
 
 
+# ---------------------------------------------------------------------------
+# Analyzers / normalizer (vão automaticamente para os settings do índice)
+# ---------------------------------------------------------------------------
+_so_digitos = char_filter("so_digitos", "pattern_replace", pattern="[^0-9]", replacement="")
+_ngram_3_4 = tokenizer("ngram_3_4", "ngram", min_gram=3, max_gram=4, token_chars=["letter", "digit"])
+
+TEXTO_SEM_ACENTO = analyzer("texto_sem_acento", tokenizer="standard", filter=["lowercase", "asciifolding"])
+NGRAM_SEM_ACENTO = analyzer("ngram_sem_acento", tokenizer=_ngram_3_4, filter=["lowercase", "asciifolding"])
+NGRAM_DIGITOS = analyzer("ngram_digitos", tokenizer=_ngram_3_4, char_filter=[_so_digitos])
+DIGITOS_NORM = normalizer("digitos_norm", char_filter=[_so_digitos])
+
+
+def _campo_texto() -> Text:
+    return Text(analyzer=TEXTO_SEM_ACENTO,
+                fields={"keyword": Keyword(ignore_above=256), "ngram": Text(analyzer=NGRAM_SEM_ACENTO)})
+
+
+def _campo_codigo() -> Keyword:
+    return Keyword(fields={"digitos": Keyword(normalizer=DIGITOS_NORM), "ngram": Text(analyzer=NGRAM_DIGITOS)})
+
+
+# ---------------------------------------------------------------------------
+# Documentos (ODM)
+# ---------------------------------------------------------------------------
 class ParticipanteDoc(InnerDoc):
     id_participante = Keyword()
-    nome = Text(fields={"raw": Keyword()})
-    documento = Keyword()
-    tipo_pessoa = Keyword()  # 'PF' ou 'PJ' deduzido pelo tamanho do documento
+    nome = _campo_texto()
+    documento = _campo_codigo()
+    tipo_pessoa = Keyword()  # 'PF' ou 'PJ' deduzido pelo tamanho do documento (integrante 7)
 
 
 class ItemNotaDoc(InnerDoc):
     id_produto = Keyword()
-    nome_produto = Text(fields={"raw": Keyword()})
-    gtin = Keyword()
+    nome_produto = _campo_texto()
+    gtin = _campo_codigo()
     unidade = Keyword()
-    quantidade = Float()
-    valor_unitario = Float()
-    valor_total = Float()
+    quantidade = Double()
+    valor_unitario = Double()
+    valor_total = Double()
 
 
 class NotaFiscalDoc(Document):
     id_nota = Keyword()
-    data_emissao = Date()
-    valor_total = Float()
-    vendedor = Nested(ParticipanteDoc)
-    comprador = Nested(ParticipanteDoc)
+    origem = Keyword()
+    data_emissao = Date(format="yyyy-MM-dd")
+    valor_total = Double()
+    vendedor = Object(ParticipanteDoc)
+    comprador = Object(ParticipanteDoc)
     itens = Nested(ItemNotaDoc)
+
+    class Meta:
+        dynamic = MetaField("strict")
 
     class Index:
         name = INDEX_NAME
 
 
-def create_nota_doc(dados: dict) -> str:
-    raise NotImplementedError("Integrante 4/5: implementar criação de documento no Elasticsearch.")
+# ---------------------------------------------------------------------------
+# Conexão e índice
+# ---------------------------------------------------------------------------
+_cliente = None
+_indices_verificados: set[str] = set()
 
 
-def read_notas_doc(filtros: dict | None = None, limit: int = 100) -> list[dict]:
-    raise NotImplementedError("Integrante 4/5: implementar consulta de documentos no Elasticsearch.")
+def conectar_elastic(host: str | None = None):
+    """(Re)cria a conexão padrão (client + alias 'default' do elasticsearch-dsl)."""
+    global _cliente
+    _cliente = connections.create_connection(hosts=[host or config.ES_URL])
+    return _cliente
 
 
-def update_nota_doc(id_nota: str, campos: dict) -> bool:
-    raise NotImplementedError("Integrante 4/5: implementar atualização de documento no Elasticsearch.")
+def get_client():
+    return _cliente if _cliente is not None else conectar_elastic()
 
 
-def delete_nota_doc(id_nota: str) -> bool:
-    raise NotImplementedError("Integrante 4/5: implementar remoção de documento no Elasticsearch.")
+def corpo_indice() -> dict:
+    """{'mappings': ..., 'settings': ...} gerado a partir das classes acima."""
+    return NotaFiscalDoc._index.to_dict()
+
+
+def criar_indice(es=None) -> None:
+    es = es or get_client()
+    es.indices.create(index=config.ES_INDEX, **corpo_indice())
+
+
+def recriar_indice(es=None) -> None:
+    """APAGA o índice (se existir) e o cria vazio com o mapping."""
+    es = es or get_client()
+    es.indices.delete(index=config.ES_INDEX, ignore_unavailable=True)
+    criar_indice(es)
+    _indices_verificados.add(config.ES_INDEX)
+
+
+def garantir_indice(es=None) -> None:
+    """Cria o índice se não existir (não apaga nada)."""
+    es = es or get_client()
+    if not es.indices.exists(index=config.ES_INDEX):
+        criar_indice(es)
+
+
+def _es():
+    es = get_client()
+    if config.ES_INDEX not in _indices_verificados:
+        garantir_indice(es)
+        _indices_verificados.add(config.ES_INDEX)
+    return es
+
+
+# ---------------------------------------------------------------------------
+# Validação
+# ---------------------------------------------------------------------------
+def validar_nota(doc: dict, estrito: bool = True) -> None:
+    """Levanta ValueError com mensagem legível. estrito=False só exige as chaves
+    (usado na carga do relacional, que é a fonte da verdade)."""
+    for campo in ("data_emissao", "valor_total", "vendedor", "comprador"):
+        if doc.get(campo) in (None, ""):
+            raise ValueError(f"Campo obrigatório ausente: {campo}")
+    for papel in ("vendedor", "comprador"):
+        p = doc[papel]
+        if not isinstance(p, dict):
+            raise ValueError(f"{papel} deve ser um objeto")
+        if estrito and (not p.get("nome") or not p.get("documento")):
+            raise ValueError(f"{papel} precisa de 'nome' e 'documento'")
+    if not isinstance(doc.get("itens", []), list):
+        raise ValueError("'itens' deve ser uma lista")
+
+
+def _preparar(doc: dict, estrito: bool = True) -> dict:
+    validar_nota(doc, estrito)
+    d = dict(doc)
+    d.setdefault("itens", [])
+    d.setdefault("origem", "elastico")
+    d.setdefault("id_nota", None)
+    return d
+
+
+# ---------------------------------------------------------------------------
+# CRUD (queries "na mão")
+# ---------------------------------------------------------------------------
+def create_nota_doc(dados: dict, refresh: bool = False) -> str:
+    """Grava uma nota. Com id_nota -> _id = id_nota (sobrescreve se já existir).
+    Devolve o _id (str)."""
+    d = _preparar(dados)
+    id_doc = str(d["id_nota"]) if d["id_nota"] is not None else None
+    return _es().index(index=config.ES_INDEX, id=id_doc, document=d, refresh=refresh)["_id"]
+
+
+def create_notas_doc_em_lote(docs, tamanho_lote: int = 1000) -> int:
+    """Carga em massa (bulk) usada pelo integrador. Devolve quantos documentos foram gravados.
+    Levanta BulkIndexError se algum documento for rejeitado pelo mapping."""
+    es = _es()
+
+    def acoes():
+        for doc in docs:
+            d = _preparar(doc, estrito=False)
+            acao = {"_index": config.ES_INDEX, "_source": d}
+            if d["id_nota"] is not None:
+                acao["_id"] = str(d["id_nota"])
+            yield acao
+
+    sucesso, _ = helpers.bulk(es, acoes(), chunk_size=tamanho_lote, raise_on_error=True)
+    return sucesso
+
+
+def read_nota_doc(id_nota: str | int) -> dict | None:
+    try:
+        r = _es().get(index=config.ES_INDEX, id=str(id_nota))
+    except NotFoundError:
+        return None
+    return {"_id": r["_id"], **r["_source"]}
+
+
+def _query_filtros(filtros: dict | None) -> dict:
+    """filtros aceitos: texto (nome de participante, documento ou nome de produto),
+    data_inicial / data_final ('AAAA-MM-DD'), origem ('relacional' | 'elastico')."""
+    f = filtros or {}
+    must, filtro = [], []
+    if f.get("texto"):
+        t = f["texto"]
+        must.append({"bool": {"should": [
+            {"multi_match": {"query": t, "fields": ["vendedor.nome", "comprador.nome"],
+                             "fuzziness": "AUTO"}},
+            {"term": {"vendedor.documento.digitos": "".join(c for c in t if c.isdigit()) or "-"}},
+            {"term": {"comprador.documento.digitos": "".join(c for c in t if c.isdigit()) or "-"}},
+            {"nested": {"path": "itens", "query": {"match": {
+                "itens.nome_produto": {"query": t, "fuzziness": "AUTO"}}}}},
+        ], "minimum_should_match": 1}})
+    if f.get("data_inicial") or f.get("data_final"):
+        intervalo = {"format": "yyyy-MM-dd"}
+        if f.get("data_inicial"):
+            intervalo["gte"] = f["data_inicial"]
+        if f.get("data_final"):
+            intervalo["lte"] = f["data_final"]
+        filtro.append({"range": {"data_emissao": intervalo}})
+    if f.get("origem"):
+        filtro.append({"term": {"origem": f["origem"]}})
+    if not must and not filtro:
+        return {"match_all": {}}
+    return {"bool": {"must": must or [{"match_all": {}}], "filter": filtro}}
+
+
+def read_notas_doc(filtros: dict | None = None, limit: int = 100, offset: int = 0) -> list[dict]:
+    """Mais recentes primeiro. Cada item traz '_id'. (limit + offset <= 10000 no Elastic.)"""
+    resp = _es().search(index=config.ES_INDEX, query=_query_filtros(filtros),
+                        sort=[{"data_emissao": {"order": "desc"}}], from_=offset, size=limit)
+    return [{"_id": h["_id"], **h["_source"]} for h in resp["hits"]["hits"]]
+
+
+def count_notas_doc(filtros: dict | None = None) -> int:
+    return _es().count(index=config.ES_INDEX, query=_query_filtros(filtros))["count"]
+
+
+def update_nota_doc(id_nota: str | int, campos: dict, refresh: bool = False) -> bool:
+    """Atualização PARCIAL (se 'campos' trouxer 'itens', a lista inteira é substituída)."""
+    try:
+        _es().update(index=config.ES_INDEX, id=str(id_nota), doc=campos, refresh=refresh)
+    except NotFoundError:
+        return False
+    return True
+
+
+def delete_nota_doc(id_nota: str | int, refresh: bool = False) -> bool:
+    try:
+        _es().delete(index=config.ES_INDEX, id=str(id_nota), refresh=refresh)
+    except NotFoundError:
+        return False
+    return True

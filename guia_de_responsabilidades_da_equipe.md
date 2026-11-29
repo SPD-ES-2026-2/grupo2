@@ -124,3 +124,15 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 | **`produto`** | `id_produto` (PK), `nome_produto` (VARCHAR 100), `gtin` (VARCHAR 20), `unidade` (VARCHAR 20) | Alta incidência de erros em `nome_produto`; baixa em `gtin` (8, 12, 13 ou 14 dígitos); `unidade` sem erros. |
 | **`nota_fiscal`** | `id_nota` (PK), `data_emissao` (DATE), `valor_total` (FLOAT), `id_vendedor` (FK), `id_comprador` (FK) | Todos os campos sem erros. `id_vendedor` e `id_comprador` referenciam `participante`. |
 | **`item_nota`** | `id_nota` (PK/FK), `id_produto` (PK/FK), `quantidade` (VARCHAR 50), `valor_unitario` (VARCHAR 50), `valor_total` (FLOAT) | Todos os campos sem erros. Resolve a relação N:N entre `nota_fiscal` e `produto`. |
+
+---
+
+## 4. Atualizações da versão mesclada (leia antes de começar)
+
+* **Comandos atuais:** `infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`), `python -m src.integracao.integrador`, `python -m src.aplicacao.servidor`, `pytest`.
+* **Configuração:** `src/config.py` (banco, URL/índice do Elastic, porta). Os módulos leem `config.X` na hora da chamada.
+* **Carga relacional → Elastic:** apaga o índice e recria do zero a cada execução (vale só o que vem do relacional).
+* **orm.py / odm.py:** o CRUD já existe com SQL/queries diretas (integrantes 3 e 5 só consomem). O integrante 4 mantém nomes, parâmetros e retornos ao refatorar. Funções do odm: `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc`, `create_notas_doc_em_lote`.
+* **Integrante 7 — normalização:** implementar em `normalizar_nota(doc, desativar_normalizacao=True)`. O parâmetro `desativar_normalizacao` deve existir sempre: **True = não normaliza; só normaliza quando for False**. Hoje a carga roda com True (dados crus). Também é do integrante 7 o sentido Elastic → relacional (`sincronizar_elastic_para_relacional`).
+* **Páginas web:** `/crud` (integrante 5) e `/busca` (integrante 8) são URLs distintas servidas por `src/aplicacao/servidor.py`.
+* **Mapping:** documentado no `README.md` e no topo de `src/persistencia/odm.py`.

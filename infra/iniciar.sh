@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Sobe o Elasticsearch. Uso (de qualquer pasta):
+#   infra/iniciar.sh              -> só levanta o container
+#   infra/iniciar.sh --popular    -> levanta e já roda o integrador (relacional -> elastic)
+#   infra/iniciar.sh --kibana     -> levanta também o Kibana (http://localhost:5601)
+set -euo pipefail
+cd "$(dirname "$0")"
+
+POPULAR=0; KIBANA=0
+for a in "$@"; do
+  case "$a" in
+    --popular) POPULAR=1 ;;
+    --kibana)  KIBANA=1 ;;
+    *) echo "Argumento desconhecido: $a"; exit 1 ;;
+  esac
+done
+
+if docker compose version >/dev/null 2>&1; then DC="docker compose"
+elif command -v docker-compose >/dev/null 2>&1; then DC="docker-compose"
+else echo "Docker Compose não encontrado."; exit 1; fi
+
+if [ "$KIBANA" = "1" ]; then $DC --profile kibana up -d; else $DC up -d elasticsearch; fi
+
+echo "Aguardando o Elasticsearch ficar pronto..."
+for i in $(seq 1 60); do
+  if curl -fs http://localhost:9200 >/dev/null 2>&1; then
+    echo "Elasticsearch pronto em http://localhost:9200"
+    if [ "$POPULAR" = "1" ]; then
+      cd ..
+      PY=$(command -v python3 || command -v python)
+      "$PY" -m src.integracao.integrador
+    fi
+    exit 0
+  fi
+  sleep 2
+done
+echo "Tempo esgotado esperando o Elasticsearch (veja: docker logs es_auditoria_nf)."
+exit 1
