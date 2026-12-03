@@ -17,6 +17,24 @@ services:
       timeout: 5s
       retries: 30
 
+    
+  # RabbitMQ para fila de mensagens na integração dos bancos
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+
+      - "5672:5672" # Porta principal (protocolo AMQP para suas aplicações)
+
+      - "15672:15672" # Porta do painel administrativo web
+    environment:
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin123
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    restart: unless-stopped
+
   # Opcional: só sobe com  infra/iniciar.sh --kibana
   kibana:
     image: docker.elastic.co/kibana/kibana:8.13.4
@@ -31,3 +49,4 @@ services:
 
 volumes:
   es_data:
+  rabbitmq_data:
