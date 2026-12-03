@@ -27,7 +27,7 @@ A interface usa o SQLite local. As abas permitem cadastrar, consultar, editar e 
 - `database/`: banco SQLite `db_relacional` e script de população (`scripts/popular_banco.py`).
 - `infra/`: `docker-compose.yml`, `iniciar.sh`, `iniciar.bat`.
 - `src/config.py`: configurações compartilhadas (caminho do banco, URL e índice do Elastic, porta).
-- `src/persistencia/`: `models.py` (SQLAlchemy), `orm.py` (CRUD relacional, SQL puro), `odm.py` (mapping + CRUD documental).
+- `src/persistencia/`: `models.py` (SQLAlchemy), `orm.py` (CRUD relacional, SQLAlchemy), `odm.py` (mapping + CRUD documental).
 - `src/integracao/integrador.py`: carga inicial SQLite → Elasticsearch implementada. Normalização e carga no sentido inverso pendentes.
 - `src/aplicacao/`: `servidor.py` (junta as páginas), `api_rest.py` + `crud_web/` (integrante 5), `busca_auditoria.py` + `busca/` (integrante 8), `desktop_mvc.py` + `desktop/` (integrante 3).
 - `tests/` contém os testes do desktop (`test_desktop_mvc.py`), o roteiro da suíte ORM/ODM (`test_persistencia.py`) e o esquema dos bancos temporários (`schema_teste.sql`).
@@ -47,7 +47,7 @@ Atualize esta tabela e a seção correspondente no [guia de responsabilidades](g
 | 1 | Deivison Oliveira da Silva | `database/db_relacional`, `database/scripts/` | Banco SQLite | **Pronto** — banco populado e verificado. |
 | 2 | Mateus Almeida | `infra/`, `src/config.py`, `src/aplicacao/servidor.py`, `src/integracao/integrador.py` (carga inicial) | Docker, carga inicial e documentação do mapping | **Pronto** — infraestrutura e carga implementadas, com contribuição de Moisés Ferreira no integrador. |
 | 3 | Thiago Nascente Borges | `src/persistencia/orm.py`, `src/aplicacao/desktop_mvc.py`, `src/aplicacao/desktop/`, `tests/test_desktop_mvc.py` | CRUD relacional em SQL puro e Desktop MVC | **Pronto** — desktop Tkinter integrado ao CRUD das quatro entidades, com filtros, paginação e testes. |
-| 4 | Amanda Soares | `src/persistencia/orm.py`, `src/persistencia/odm.py` | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pendente** — os modelos e o mapping existem. Falta migrar as operações de CRUD preservando o contrato atual. |
+| 4 | Amanda Soares | `src/persistencia/orm.py`, `src/persistencia/odm.py` | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** — `orm.py` usa `SessionLocal` e as classes de `models.py`, e `odm.py` usa `NotaFiscalDoc`, `Search` e `Q`, com o contrato preservado. Falta validar o `odm.py` com um Elasticsearch ativo. |
 | 5 | Mateus Silva | `src/persistencia/odm.py`, `src/aplicacao/api_rest.py`, `src/aplicacao/crud_web/` | CRUD documental, API REST e página `/crud` | **Parcial** — CRUD documental e página-base implementados. Faltam os endpoints REST. |
 | 6 | Amanda Soares | `tests/test_persistencia.py`, `tests/schema_teste.sql` | Testes de persistência ORM/ODM | **Pendente** — roteiro e esquema de teste disponíveis. Faltam os casos da suíte de persistência. |
 | 7 | Moisés Ferreira | `src/integracao/integrador.py` | Normalização e sincronização bidirecional incremental | **Parcial** — carga inicial com `_id` estável implementada. Faltam a normalização, o fluxo Elasticsearch → SQLite e a sincronização incremental. |

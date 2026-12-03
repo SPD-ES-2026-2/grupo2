@@ -64,14 +64,14 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ### Integrante 4 — Migração para ORM (SQLAlchemy) e ODM (`elasticsearch-dsl`)
 
-* **Responsável** — A confirmar.
-* **Estado** — **Pendente**. Os modelos SQLAlchemy e o mapping `elasticsearch-dsl` existem. Falta migrar as operações de CRUD, que usam `sqlite3` e chamadas diretas ao Elasticsearch, preservando o contrato atual.
+* **Responsável** — Amanda Soares.
+* **Estado** — **Pronto**. `src/persistencia/orm.py` executa todo o CRUD pelo ORM SQLAlchemy (`SessionLocal` e as classes de `models.py`) e `src/persistencia/odm.py` executa o CRUD documental pelo ODM (`NotaFiscalDoc.save/get/update/delete`, `Search` e `Q`). Os nomes, parâmetros e retornos das funções, o `orm.DB_PATH` e o `ErroIntegridade` foram preservados. Verificação: os dois módulos compilam e os consumidores (`modelo_base.py`, integrador e busca) usam apenas funções que continuam existentes. A suíte (`pytest`) e a execução do `odm.py` com um Elasticsearch ativo ficam por validar.
 * **Arquivos:** `src/persistencia/orm.py` e `src/persistencia/odm.py`
 * **Dependência:** Atua após os Integrantes 3 e 5 implementarem as operações CRUD iniciais com SQL e queries em *hardcode*.
 * **Responsabilidades:**
   1. **Refatoração Relacional (`src/persistencia/orm.py`):** Substituir todos os comandos SQL puros (`sqlite3`) pelas operações equivalentes usando o **ORM SQLAlchemy** (`SessionLocal` e as classes `Participante`, `Produto`, `NotaFiscal`, `ItemNota` já mapeadas em `src/persistencia/models.py`).
   2. **Refatoração Documental (`src/persistencia/odm.py`):** Substituir todas as queries brutas do Elasticsearch pelas operações equivalentes usando o **ODM `elasticsearch-dsl`** (`NotaFiscalDoc`, `Search`, `.save()`, `.update()`, `.delete()`).
-  3. **Contrato de Interface:** Manter exatamente os mesmos nomes de funções, parâmetros e tipos de retorno em `orm.py` e `odm.py` para não quebrar a interface Desktop (Integrante 3), a API REST (Integrante 5) nem os testes (Integrante 6).
+  3. **Contrato de Interface:** Manter exatamente os mesmos nomes de funções, parâmetros e tipos de retorno em `orm.py` e `odm.py` para não quebrar a interface Desktop (Integrante 3), a API REST (Integrante 5) nem os testes (Integrante 6). Contrato mantido: as datas continuam entrando e saindo como `AAAA-MM-DD`, `quantidade` e `valor_unitario` como `str`, e os erros de integridade como `ErroIntegridade`. Falhas de acesso ao SQLite continuam como `sqlite3.Error`, que o desktop já trata.
 
 ---
 
@@ -160,7 +160,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 * **Comandos atuais** — `bash infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`), `python -m src.integracao.integrador` e `python -m src.aplicacao.servidor`. Os casos automatizados da suíte de persistência ainda estão pendentes.
 * **Configuração:** `src/config.py` (banco, URL/índice do Elastic, porta). Os módulos leem `config.X` na hora da chamada.
 * **Carga relacional → Elastic:** apaga o índice e recria do zero a cada execução (vale só o que vem do relacional).
-* **`orm.py` e `odm.py`** — o CRUD já existe com SQL e chamadas diretas ao Elasticsearch. As interfaces dos integrantes 3 e 5 consomem esse contrato, que o integrante 4 deve preservar. O `odm.py` expõe `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc` e `create_notas_doc_em_lote`.
+* **`orm.py` e `odm.py`** — o CRUD usa SQLAlchemy e `elasticsearch-dsl`. As interfaces dos integrantes 3 e 5 consomem esse contrato, que permanece o mesmo. O `odm.py` expõe `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc` e `create_notas_doc_em_lote`.
 * **Integrante 7 — normalização** — mantenha o parâmetro `desativar_normalizacao` em `normalizar_nota`. Use `True` para preservar os dados de origem e `False` para aplicar a normalização. A carga atual roda com `True`. A opção `--normalizar` e o sentido inverso ainda acionam funções pendentes.
 * **Páginas web:** `/crud` (integrante 5) e `/busca` (integrante 8) são URLs distintas servidas por `src/aplicacao/servidor.py`.
 * **Mapping:** documentado no `README.md` e no topo de `src/persistencia/odm.py`.

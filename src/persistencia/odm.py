@@ -1,10 +1,9 @@
 """
 Camada de persistência orientada a documentos (Elasticsearch).
 - Mapping: classes do elasticsearch-dsl abaixo (FONTE ÚNICA do mapping e dos analyzers).
-- Integrante 5: CRUD documental (create_nota_doc, read_notas_doc, update_nota_doc, delete_nota_doc)
-  escrito com queries "na mão" (client oficial).
-- Integrante 4: converte as queries para o ODM (Document / Search / .save() / .update() / .delete())
-  MANTENDO nomes, parâmetros e retornos.
+- CRUD documental (create_nota_doc, read_nota_doc, read_notas_doc, count_notas_doc, update_nota_doc,
+  delete_nota_doc, create_notas_doc_em_lote) sobre o ODM: Document (.save/.get/.update/.delete),
+  Search e Q do elasticsearch-dsl. Nomes, parâmetros e retornos seguem o contrato original.
 
 Estrutura do documento (1 documento = 1 nota fiscal; _id = id_nota como string):
 
@@ -39,8 +38,8 @@ Regras:
   * refresh=False é mais rápido em cargas; use True quando a leitura seguinte precisa ver a escrita.
 """
 from elasticsearch import NotFoundError, helpers
-from elasticsearch_dsl import (Date, Document, Double, InnerDoc, Keyword, MetaField, Nested, Object,
-                               Text, analyzer, char_filter, connections, normalizer, tokenizer)
+from elasticsearch_dsl import (Date, Document, Double, InnerDoc, Keyword, MetaField, Nested, Object, Q,
+                               Search, Text, analyzer, char_filter, connections, normalizer, tokenizer)
 
 from src import config
 
@@ -103,6 +102,13 @@ class NotaFiscalDoc(Document):
 
     class Index:
         name = INDEX_NAME
+
+    @classmethod
+    def from_es(cls, hit):
+        """Preserva o _source como veio do Elastic (sem converter datas nem descartar nulos)."""
+        meta = hit.copy()
+        fonte = meta.pop("_source", {})
+        return cls(meta=meta, **fonte)
 
 
 # ---------------------------------------------------------------------------
@@ -185,14 +191,31 @@ def _preparar(doc: dict, estrito: bool = True) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# CRUD (queries "na mão")
+# CRUD (ODM)
 # ---------------------------------------------------------------------------
+def _documento(dados: dict, id_doc: str | None = None) -> NotaFiscalDoc:
+    meta = {"index": config.ES_INDEX}
+    if id_doc is not None:
+        meta["id"] = id_doc
+    return NotaFiscalDoc(meta=meta, **dados)
+
+
+def _referencia(id_nota: str | int) -> NotaFiscalDoc:
+    return NotaFiscalDoc(meta={"id": str(id_nota), "index": config.ES_INDEX})
+
+
+def _busca() -> Search:
+    return Search(using=_es(), index=config.ES_INDEX)
+
+
 def create_nota_doc(dados: dict, refresh: bool = False) -> str:
     """Grava uma nota. Com id_nota -> _id = id_nota (sobrescreve se já existir).
     Devolve o _id (str)."""
     d = _preparar(dados)
     id_doc = str(d["id_nota"]) if d["id_nota"] is not None else None
-    return _es().index(index=config.ES_INDEX, id=id_doc, document=d, refresh=refresh)["_id"]
+    doc = _documento(d, id_doc)
+    doc.save(using=_es(), index=config.ES_INDEX, refresh=refresh, validate=False, skip_empty=False)
+    return doc.meta.id
 
 
 def create_notas_doc_em_lote(docs, tamanho_lote: int = 1000) -> int:
@@ -203,10 +226,8 @@ def create_notas_doc_em_lote(docs, tamanho_lote: int = 1000) -> int:
     def acoes():
         for doc in docs:
             d = _preparar(doc, estrito=False)
-            acao = {"_index": config.ES_INDEX, "_source": d}
-            if d["id_nota"] is not None:
-                acao["_id"] = str(d["id_nota"])
-            yield acao
+            id_doc = str(d["id_nota"]) if d["id_nota"] is not None else None
+            yield _documento(d, id_doc).to_dict(include_meta=True, skip_empty=False)
 
     sucesso, _ = helpers.bulk(es, acoes(), chunk_size=tamanho_lote, raise_on_error=True)
     return sucesso
@@ -214,56 +235,59 @@ def create_notas_doc_em_lote(docs, tamanho_lote: int = 1000) -> int:
 
 def read_nota_doc(id_nota: str | int) -> dict | None:
     try:
-        r = _es().get(index=config.ES_INDEX, id=str(id_nota))
+        doc = NotaFiscalDoc.get(id=str(id_nota), using=_es(), index=config.ES_INDEX)
     except NotFoundError:
         return None
-    return {"_id": r["_id"], **r["_source"]}
+    if doc is None:
+        return None
+    return {"_id": doc.meta.id, **doc.to_dict(skip_empty=False)}
 
 
-def _query_filtros(filtros: dict | None) -> dict:
+def _query_filtros(filtros: dict | None) -> Q:
     """filtros aceitos: texto (nome de participante, documento ou nome de produto),
     data_inicial / data_final ('AAAA-MM-DD'), origem ('relacional' | 'elastico')."""
     f = filtros or {}
     must, filtro = [], []
     if f.get("texto"):
         t = f["texto"]
-        must.append({"bool": {"should": [
-            {"multi_match": {"query": t, "fields": ["vendedor.nome", "comprador.nome"],
-                             "fuzziness": "AUTO"}},
-            {"term": {"vendedor.documento.digitos": "".join(c for c in t if c.isdigit()) or "-"}},
-            {"term": {"comprador.documento.digitos": "".join(c for c in t if c.isdigit()) or "-"}},
-            {"nested": {"path": "itens", "query": {"match": {
-                "itens.nome_produto": {"query": t, "fuzziness": "AUTO"}}}}},
-        ], "minimum_should_match": 1}})
+        digitos = "".join(c for c in t if c.isdigit()) or "-"
+        must.append(Q("bool", minimum_should_match=1, should=[
+            Q("multi_match", query=t, fields=["vendedor.nome", "comprador.nome"], fuzziness="AUTO"),
+            Q("term", **{"vendedor.documento.digitos": digitos}),
+            Q("term", **{"comprador.documento.digitos": digitos}),
+            Q("nested", path="itens",
+              query=Q("match", **{"itens.nome_produto": {"query": t, "fuzziness": "AUTO"}})),
+        ]))
     if f.get("data_inicial") or f.get("data_final"):
         intervalo = {"format": "yyyy-MM-dd"}
         if f.get("data_inicial"):
             intervalo["gte"] = f["data_inicial"]
         if f.get("data_final"):
             intervalo["lte"] = f["data_final"]
-        filtro.append({"range": {"data_emissao": intervalo}})
+        filtro.append(Q("range", data_emissao=intervalo))
     if f.get("origem"):
-        filtro.append({"term": {"origem": f["origem"]}})
+        filtro.append(Q("term", origem=f["origem"]))
     if not must and not filtro:
-        return {"match_all": {}}
-    return {"bool": {"must": must or [{"match_all": {}}], "filter": filtro}}
+        return Q("match_all")
+    return Q("bool", must=must or [Q("match_all")], filter=filtro)
 
 
 def read_notas_doc(filtros: dict | None = None, limit: int = 100, offset: int = 0) -> list[dict]:
     """Mais recentes primeiro. Cada item traz '_id'. (limit + offset <= 10000 no Elastic.)"""
-    resp = _es().search(index=config.ES_INDEX, query=_query_filtros(filtros),
-                        sort=[{"data_emissao": {"order": "desc"}}], from_=offset, size=limit)
-    return [{"_id": h["_id"], **h["_source"]} for h in resp["hits"]["hits"]]
+    busca = _busca().query(_query_filtros(filtros)).sort("-data_emissao")[offset:offset + limit]
+    return [{"_id": hit.meta.id, **hit.to_dict()} for hit in busca.execute()]
 
 
 def count_notas_doc(filtros: dict | None = None) -> int:
-    return _es().count(index=config.ES_INDEX, query=_query_filtros(filtros))["count"]
+    return _busca().query(_query_filtros(filtros)).count()
 
 
 def update_nota_doc(id_nota: str | int, campos: dict, refresh: bool = False) -> bool:
     """Atualização PARCIAL (se 'campos' trouxer 'itens', a lista inteira é substituída)."""
+    if not campos:
+        return read_nota_doc(id_nota) is not None
     try:
-        _es().update(index=config.ES_INDEX, id=str(id_nota), doc=campos, refresh=refresh)
+        _referencia(id_nota).update(using=_es(), index=config.ES_INDEX, refresh=refresh, **campos)
     except NotFoundError:
         return False
     return True
@@ -271,7 +295,7 @@ def update_nota_doc(id_nota: str | int, campos: dict, refresh: bool = False) -> 
 
 def delete_nota_doc(id_nota: str | int, refresh: bool = False) -> bool:
     try:
-        _es().delete(index=config.ES_INDEX, id=str(id_nota), refresh=refresh)
+        _referencia(id_nota).delete(using=_es(), index=config.ES_INDEX, refresh=refresh)
     except NotFoundError:
         return False
     return True
