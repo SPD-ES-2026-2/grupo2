@@ -19,7 +19,10 @@ if docker compose version >/dev/null 2>&1; then DC="docker compose"
 elif command -v docker-compose >/dev/null 2>&1; then DC="docker-compose"
 else echo "Docker Compose não encontrado."; exit 1; fi
 
-if [ "$KIBANA" = "1" ]; then $DC --profile kibana up -d; else $DC up -d elasticsearch; fi
+if [ "$KIBANA" = "1" ]; then 
+  $DC --profile kibana up -d elasticsearch rabbitmq 
+  else $DC up -d elasticsearch rabbitmq 
+  fi
 
 echo "Aguardando o Elasticsearch ficar pronto..."
 for i in $(seq 1 60); do
@@ -34,5 +37,20 @@ for i in $(seq 1 60); do
   fi
   sleep 2
 done
+
+echo "Aguardando o RabbitMQ ficar pronto..."
+for i in $(seq 1 30); do
+  if docker exec rabbitmq rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
+    echo "RabbitMQ pronto em amqp://localhost:5672 (painel em http://localhost:15672)"
+    if [ "$POPULAR" = "1" ]; then
+      cd ..
+      PY=$(command -v python3 || command -v python)
+      "$PY" -m src.integracao.integrador
+    fi
+    exit 0
+  fi
+  sleep 2
+done
+
 echo "Tempo esgotado esperando o Elasticsearch (veja: docker logs es_auditoria_nf)."
 exit 1
