@@ -1,10 +1,122 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-<head><meta charset="utf-8"><title>CRUD - Elasticsearch</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRUD de notas fiscais (Elasticsearch)</title>
+<link rel="stylesheet" href="/crud/static/crud.css">
+</head>
 <body>
-  <!-- TODO (integrante 5): interface do CRUD de notas fiscais no Elasticsearch.
-       Estáticos (js/css) em src/aplicacao/crud_web/static/, servidos em /crud/static/... -->
-  <h1>CRUD Elasticsearch</h1>
-  <p>Integrante 5: implemente esta página.</p>
+<main>
+  <header class="topo">
+    <h1>Notas fiscais (Elasticsearch)</h1>
+    <button id="btn-nova" type="button">Nova nota</button>
+  </header>
+
+  <p id="mensagem" class="mensagem" role="status" aria-live="polite" hidden></p>
+
+  <!-- READ: filtros + listagem paginada -->
+  <section id="secao-lista">
+    <form id="form-filtros">
+      <div class="linha">
+        <label class="largo">Texto (participante, documento ou produto)
+          <input id="f-texto" type="text" placeholder="Ex.: Maria, 21.667.453/0001-46, arroz">
+        </label>
+        <label>Data inicial <input id="f-data-ini" type="date"></label>
+        <label>Data final <input id="f-data-fim" type="date"></label>
+        <label>Origem
+          <select id="f-origem">
+            <option value="">Todas</option>
+            <option value="relacional">Relacional</option>
+            <option value="elastico">Elástico</option>
+          </select>
+        </label>
+      </div>
+      <div class="barra">
+        <button type="button" id="btn-limpar" class="sec">Limpar</button>
+        <button type="submit">Filtrar</button>
+      </div>
+    </form>
+
+    <div class="tabela-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Data</th><th>Vendedor</th><th>Comprador</th><th>Itens</th>
+              <th class="num">Valor total</th><th>Origem</th><th>Ações</th></tr>
+        </thead>
+        <tbody id="tabela"></tbody>
+      </table>
+    </div>
+    <div class="barra">
+      <span id="info-pagina"></span>
+      <button type="button" id="btn-anterior" class="sec">Anterior</button>
+      <button type="button" id="btn-proxima" class="sec">Próxima</button>
+    </div>
+  </section>
+
+  <!-- READ (detalhe) -->
+  <section id="secao-detalhe" hidden>
+    <h2>Detalhes da nota <span id="detalhe-id"></span></h2>
+    <pre id="detalhe-json"></pre>
+    <div class="barra">
+      <button type="button" id="btn-fechar-detalhe" class="sec">Fechar</button>
+    </div>
+  </section>
+
+  <!-- CREATE / UPDATE -->
+  <section id="secao-form" hidden>
+    <h2 id="titulo-form">Nova nota fiscal</h2>
+    <form id="form-nota" novalidate>
+      <div class="linha">
+        <label>Data de emissão * <input id="n-data" type="date" required></label>
+        <label>Valor total (R$) * <input id="n-valor" type="number" min="0" step="0.01" required></label>
+        <div class="acao-campo"><button type="button" id="btn-somar" class="sec">Somar itens</button></div>
+      </div>
+
+      <fieldset>
+        <legend>Vendedor</legend>
+        <div class="linha">
+          <label class="largo">Nome * <input id="v-nome" type="text" maxlength="255" required></label>
+          <label>Documento (CPF/CNPJ) * <input id="v-documento" type="text" maxlength="30" required></label>
+          <label>Tipo
+            <select id="v-tipo"><option value="">—</option><option>PF</option><option>PJ</option></select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Comprador</legend>
+        <div class="linha">
+          <label class="largo">Nome * <input id="c-nome" type="text" maxlength="255" required></label>
+          <label>Documento (CPF/CNPJ) * <input id="c-documento" type="text" maxlength="30" required></label>
+          <label>Tipo
+            <select id="c-tipo"><option value="">—</option><option>PF</option><option>PJ</option></select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Itens</legend>
+        <div class="tabela-wrap">
+          <table class="itens">
+            <thead>
+              <tr><th>Produto</th><th>GTIN</th><th>Unidade *</th><th>Quantidade *</th>
+                  <th>Valor unitário *</th><th>Total</th><th></th></tr>
+            </thead>
+            <tbody id="itens"></tbody>
+          </table>
+        </div>
+        <button type="button" id="btn-add-item" class="sec">Adicionar item</button>
+      </fieldset>
+
+      <p class="dica">* obrigatório. O total do item em branco é calculado como quantidade × valor unitário.</p>
+      <div class="barra">
+        <button type="button" id="btn-cancelar" class="sec">Cancelar</button>
+        <button type="submit" id="btn-salvar">Salvar</button>
+      </div>
+    </form>
+  </section>
+</main>
+<script src="/crud/static/crud.js"></script>
 </body>
 </html>

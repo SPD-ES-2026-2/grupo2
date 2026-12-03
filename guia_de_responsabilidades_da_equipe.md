@@ -77,9 +77,11 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ### Integrante 5 — Backend API REST JSON e Camada CRUD Documental
 
-* **Responsável** — A confirmar.
-* **Estado** — **Parcial**. O CRUD documental e a página-base `/crud` estão implementados. Falta expor os endpoints REST para conectar a página às operações de persistência.
-* **Arquivos:** `src/persistencia/odm.py`, `src/aplicacao/api_rest.py` e `src/aplicacao/crud_web/`
+* **Responsável** — Mateus Silva.
+* **Estado** — **Pronto**. O CRUD documental em `odm.py` e a página-base vieram de `8e46051` (Mateus Almeida). Na branch `feat/integrante-5-crud-web`, Mateus Silva implementou em `api_rest.py` os endpoints `GET`, `POST`, `PUT` e `DELETE` de `/crud/api/notas`, com validação Pydantic, e a página `/crud` em `crud_web/` com cadastro, listagem filtrada e paginada, consulta, edição e exclusão. `python -m pytest` passou com 30 testes, 14 deles em `tests/test_api_rest.py`, contra um Elasticsearch 8.13.4 ativo, em índices temporários apagados ao final. As 33.699 notas da carga inicial passaram na validação de edição. Fica pendente repetir a validação pelo Docker Compose, que não iniciou containers na máquina de teste por falha de virtualização. [Relatório de Mateus Silva](docs/mateus-silva.md)
+* **Arquivos:** `src/persistencia/odm.py`, `src/aplicacao/api_rest.py`, `src/aplicacao/crud_web/` e `tests/test_api_rest.py`
+* **Execução** — `python -m src.aplicacao.servidor` e acesse `http://localhost:8000/crud`. A documentação interativa da API fica em `http://localhost:8000/docs`.
+* **Testes da API** — `python -m pytest tests/test_api_rest.py`, com o Elasticsearch ativo. Sem ele, os testes de integração são pulados.
 * **Responsabilidades:**
   1. **Camada de Persistência Documental (`src/persistencia/odm.py`):** Implementar as funções CRUD (`create_nota_doc`, `read_notas_doc`, `update_nota_doc`, `delete_nota_doc`) escrevendo inicialmente as queries de busca, inserção, atualização e remoção no Elasticsearch (que serão posteriormente convertidas para ODM pelo Integrante 4).
   2. **API REST JSON (`src/aplicacao/api_rest.py`):** Criar uma API HTTP (ex.: FastAPI) acessível na rede local que exponha endpoints REST (`POST`, `GET`, `PUT`, `DELETE`) para manipulação das notas fiscais no Elasticsearch, utilizando **obrigatoriamente** as funções de `src/persistencia/odm.py`.
