@@ -3,120 +3,356 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CRUD de notas fiscais (Elasticsearch)</title>
+<meta name="color-scheme" content="light">
+<title>Gestão de Notas Fiscais · Auditoria NF</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f5fbf'/%3E%3Cpath d='M10 7h9l4 4v14H10z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M13 16h7M13 20h5' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/crud/static/crud.css">
 </head>
 <body>
-<main>
-  <header class="topo">
-    <h1>Notas fiscais (Elasticsearch)</h1>
-    <button id="btn-nova" type="button">Nova nota</button>
-  </header>
+<!-- Ícones (SVG inline, sem dependências externas) -->
+<svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-notas" viewBox="0 0 24 24"><path d="M4 2v20l3-2 3 2 2-2 2 2 3-2 3 2V2l-3 2-3-2-2 2-2-2-3 2z"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+  <symbol id="i-busca" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-api" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></symbol>
+  <symbol id="i-inicio" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+  <symbol id="i-mais" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-ver" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-editar" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+  <symbol id="i-excluir" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-fechar" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-esq" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-dir" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-esq2" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/></symbol>
+  <symbol id="i-dir2" viewBox="0 0 24 24"><path d="m13 17 5-5-5-5M6 17l5-5-5-5"/></symbol>
+  <symbol id="i-filtro" viewBox="0 0 24 24"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></symbol>
+  <symbol id="i-banco" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+  <symbol id="i-nuvem" viewBox="0 0 24 24"><path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/></symbol>
+  <symbol id="i-moeda" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 10v.01M18 15v.01"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-erro" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 7v6M12 16.5v.01"/></symbol>
+  <symbol id="i-alerta" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17v.01"/></symbol>
+  <symbol id="i-vendedor" viewBox="0 0 24 24"><path d="M3 9 5 4h14l2 5"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v7h14v-7"/></symbol>
+  <symbol id="i-comprador" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-produto" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
+  <symbol id="i-calc" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h.01M12 19h4"/></symbol>
+  <symbol id="i-recarregar" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-vazio" viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/><circle cx="11" cy="14" r="3"/><path d="m15 18-1.8-1.8"/></symbol>
+</svg>
 
-  <p id="mensagem" class="mensagem" role="status" aria-live="polite" hidden></p>
+<a class="pular" href="#conteudo">Pular para o conteúdo</a>
 
-  <!-- READ: filtros + listagem paginada -->
-  <section id="secao-lista">
-    <form id="form-filtros">
-      <div class="linha">
-        <label class="largo">Texto (participante, documento ou produto)
-          <input id="f-texto" type="text" placeholder="Ex.: Maria, 21.667.453/0001-46, arroz">
-        </label>
-        <label>Data inicial <input id="f-data-ini" type="date"></label>
-        <label>Data final <input id="f-data-fim" type="date"></label>
-        <label>Origem
-          <select id="f-origem">
-            <option value="">Todas</option>
-            <option value="relacional">Relacional</option>
-            <option value="elastico">Elástico</option>
-          </select>
-        </label>
-      </div>
-      <div class="barra">
-        <button type="button" id="btn-limpar" class="sec">Limpar</button>
-        <button type="submit">Filtrar</button>
-      </div>
-    </form>
-
-    <div class="tabela-wrap">
-      <table>
-        <thead>
-          <tr><th>ID</th><th>Data</th><th>Vendedor</th><th>Comprador</th><th>Itens</th>
-              <th class="num">Valor total</th><th>Origem</th><th>Ações</th></tr>
-        </thead>
-        <tbody id="tabela"></tbody>
-      </table>
+<div class="app">
+  <!-- Menu lateral -->
+  <aside class="lateral" id="lateral" aria-label="Menu principal">
+    <div class="marca">
+      <span class="marca-icone"><svg><use href="#i-logo"/></svg></span>
+      <span class="marca-texto"><strong>Auditoria NF</strong><small>Gestão fiscal</small></span>
     </div>
-    <div class="barra">
-      <span id="info-pagina"></span>
-      <button type="button" id="btn-anterior" class="sec">Anterior</button>
-      <button type="button" id="btn-proxima" class="sec">Próxima</button>
+    <nav class="menu">
+      <p class="menu-grupo">Operações</p>
+      <a href="/crud" class="ativo" aria-current="page"><svg><use href="#i-notas"/></svg>Notas fiscais</a>
+      <a href="/busca"><svg><use href="#i-busca"/></svg>Busca de auditoria</a>
+      <p class="menu-grupo">Sistema</p>
+      <a href="/docs" target="_blank" rel="noopener"><svg><use href="#i-api"/></svg>Documentação da API</a>
+      <a href="/"><svg><use href="#i-inicio"/></svg>Página inicial</a>
+    </nav>
+    <div class="status-servico" id="status-servico" data-estado="verificando" role="status">
+      <span class="ponto" aria-hidden="true"></span>
+      <span id="status-texto">Verificando Elasticsearch…</span>
     </div>
-  </section>
+  </aside>
+  <div class="cortina" id="cortina" hidden></div>
 
-  <!-- READ (detalhe) -->
-  <section id="secao-detalhe" hidden>
-    <h2>Detalhes da nota <span id="detalhe-id"></span></h2>
-    <pre id="detalhe-json"></pre>
-    <div class="barra">
-      <button type="button" id="btn-fechar-detalhe" class="sec">Fechar</button>
-    </div>
-  </section>
-
-  <!-- CREATE / UPDATE -->
-  <section id="secao-form" hidden>
-    <h2 id="titulo-form">Nova nota fiscal</h2>
-    <form id="form-nota" novalidate>
-      <div class="linha">
-        <label>Data de emissão * <input id="n-data" type="date" required></label>
-        <label>Valor total (R$) * <input id="n-valor" type="number" min="0" step="0.01" required></label>
-        <div class="acao-campo"><button type="button" id="btn-somar" class="sec">Somar itens</button></div>
+  <div class="principal">
+    <!-- Cabeçalho -->
+    <header class="cabecalho">
+      <button type="button" class="btn-icone so-mobile" id="btn-menu" aria-label="Abrir menu" aria-controls="lateral" aria-expanded="false">
+        <svg><use href="#i-menu"/></svg>
+      </button>
+      <div class="cabecalho-titulo">
+        <span class="sistema">Auditoria de Notas Fiscais</span>
+        <span class="trilha" aria-hidden="true">/</span>
+        <span class="secao-atual">Notas fiscais</span>
       </div>
+      <span class="selo-base"><svg><use href="#i-banco"/></svg>Base documental · Elasticsearch</span>
+    </header>
 
-      <fieldset>
-        <legend>Vendedor</legend>
-        <div class="linha">
-          <label class="largo">Nome * <input id="v-nome" type="text" maxlength="255" required></label>
-          <label>Documento (CPF/CNPJ) * <input id="v-documento" type="text" maxlength="30" required></label>
-          <label>Tipo
-            <select id="v-tipo"><option value="">—</option><option>PF</option><option>PJ</option></select>
-          </label>
+    <main id="conteudo" tabindex="-1">
+      <div class="titulo-pagina">
+        <div>
+          <h1>Gestão de Notas Fiscais</h1>
+          <p>Cadastre, consulte, edite e exclua notas fiscais armazenadas no Elasticsearch.</p>
         </div>
-      </fieldset>
+        <button type="button" class="btn btn-primario btn-grande" id="btn-nova">
+          <svg><use href="#i-mais"/></svg>Nova nota fiscal
+        </button>
+      </div>
 
-      <fieldset>
-        <legend>Comprador</legend>
-        <div class="linha">
-          <label class="largo">Nome * <input id="c-nome" type="text" maxlength="255" required></label>
-          <label>Documento (CPF/CNPJ) * <input id="c-documento" type="text" maxlength="30" required></label>
-          <label>Tipo
-            <select id="c-tipo"><option value="">—</option><option>PF</option><option>PJ</option></select>
-          </label>
+      <!-- Indicadores (todos calculados a partir da API) -->
+      <section class="indicadores" aria-label="Indicadores">
+        <article class="card-indicador">
+          <span class="indicador-icone azul"><svg><use href="#i-notas"/></svg></span>
+          <div><p class="indicador-rotulo">Total de notas</p><p class="indicador-valor" id="ind-total">—</p>
+          <p class="indicador-nota">no índice documental</p></div>
+        </article>
+        <article class="card-indicador">
+          <span class="indicador-icone marinho"><svg><use href="#i-banco"/></svg></span>
+          <div><p class="indicador-rotulo">Origem relacional</p><p class="indicador-valor" id="ind-relacional">—</p>
+          <p class="indicador-nota" id="ind-relacional-pct">carregadas do SQLite</p></div>
+        </article>
+        <article class="card-indicador">
+          <span class="indicador-icone celeste"><svg><use href="#i-nuvem"/></svg></span>
+          <div><p class="indicador-rotulo">Criadas no Elasticsearch</p><p class="indicador-valor" id="ind-elastico">—</p>
+          <p class="indicador-nota">cadastradas pela API REST</p></div>
+        </article>
+        <article class="card-indicador">
+          <span class="indicador-icone cinza"><svg><use href="#i-moeda"/></svg></span>
+          <div><p class="indicador-rotulo">Valor da página</p><p class="indicador-valor" id="ind-valor-pagina">—</p>
+          <p class="indicador-nota" id="ind-valor-nota">soma das notas exibidas</p></div>
+        </article>
+      </section>
+
+      <!-- Filtros -->
+      <section class="painel" aria-labelledby="titulo-filtros">
+        <form id="form-filtros" class="filtros">
+          <h2 id="titulo-filtros" class="sr-only">Filtros</h2>
+          <div class="campo campo-busca">
+            <label for="f-texto">Buscar</label>
+            <div class="input-icone">
+              <svg><use href="#i-busca"/></svg>
+              <input id="f-texto" type="search" placeholder="Participante, CPF/CNPJ ou produto" autocomplete="off">
+            </div>
+          </div>
+          <div class="campo">
+            <label for="f-data-ini">Emissão a partir de</label>
+            <input id="f-data-ini" type="date">
+          </div>
+          <div class="campo">
+            <label for="f-data-fim">Emissão até</label>
+            <input id="f-data-fim" type="date">
+          </div>
+          <div class="campo">
+            <label for="f-origem">Origem</label>
+            <select id="f-origem">
+              <option value="">Todas as origens</option>
+              <option value="relacional">Relacional (SQLite)</option>
+              <option value="elastico">Elasticsearch</option>
+            </select>
+          </div>
+          <div class="filtros-acoes">
+            <button type="button" class="btn btn-secundario" id="btn-limpar">Limpar</button>
+            <button type="submit" class="btn btn-primario"><svg><use href="#i-filtro"/></svg>Filtrar</button>
+          </div>
+          <p class="erro-campo filtros-erro" id="erro-filtros" hidden></p>
+        </form>
+      </section>
+
+      <!-- Tabela -->
+      <section class="painel painel-tabela" aria-labelledby="titulo-tabela">
+        <div class="painel-cabecalho">
+          <div>
+            <h2 id="titulo-tabela">Notas fiscais</h2>
+            <p class="painel-sub" id="resumo-consulta">Carregando…</p>
+          </div>
+          <button type="button" class="btn-icone" id="btn-recarregar" aria-label="Atualizar lista" title="Atualizar lista">
+            <svg><use href="#i-recarregar"/></svg>
+          </button>
         </div>
-      </fieldset>
 
-      <fieldset>
-        <legend>Itens</legend>
-        <div class="tabela-wrap">
-          <table class="itens">
+        <div class="tabela-area" id="tabela-area" aria-busy="false">
+          <table class="tabela">
             <thead>
-              <tr><th>Produto</th><th>GTIN</th><th>Unidade *</th><th>Quantidade *</th>
-                  <th>Valor unitário *</th><th>Total</th><th></th></tr>
+              <tr>
+                <th scope="col">Nota</th>
+                <th scope="col">Emissão</th>
+                <th scope="col">Vendedor</th>
+                <th scope="col">Comprador</th>
+                <th scope="col" class="num col-itens">Itens</th>
+                <th scope="col" class="num">Valor total</th>
+                <th scope="col">Origem</th>
+                <th scope="col" class="col-acoes"><span class="sr-only">Ações</span></th>
+              </tr>
             </thead>
-            <tbody id="itens"></tbody>
+            <tbody id="tabela"></tbody>
           </table>
+          <div class="carregando" id="carregando" hidden>
+            <span class="spinner" aria-hidden="true"></span><span>Consultando notas fiscais…</span>
+          </div>
         </div>
-        <button type="button" id="btn-add-item" class="sec">Adicionar item</button>
-      </fieldset>
 
-      <p class="dica">* obrigatório. O total do item em branco é calculado como quantidade × valor unitário.</p>
-      <div class="barra">
-        <button type="button" id="btn-cancelar" class="sec">Cancelar</button>
-        <button type="submit" id="btn-salvar">Salvar</button>
+        <nav class="paginacao" aria-label="Paginação">
+          <div class="paginacao-info">
+            <span id="info-pagina"></span>
+            <label class="por-pagina">Por página
+              <select id="por-pagina">
+                <option>10</option><option selected>20</option><option>50</option><option>100</option>
+              </select>
+            </label>
+          </div>
+          <div class="paginacao-botoes" id="paginacao-botoes"></div>
+        </nav>
+        <p class="aviso-limite" id="aviso-limite" hidden>
+          <svg><use href="#i-alerta"/></svg>O Elasticsearch exibe no máximo 10.000 resultados. Refine os filtros para ver as demais notas.
+        </p>
+      </section>
+
+      <footer class="rodape">
+        <span>Auditoria de Notas Fiscais · Persistência híbrida SQLite + Elasticsearch</span>
+        <span>CRUD documental · API REST <code>/crud/api/notas</code></span>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<!-- Cadastro / edição -->
+<dialog class="modal modal-largo" id="modal-form" aria-labelledby="titulo-form">
+  <form id="form-nota" novalidate>
+    <header class="modal-cabecalho">
+      <div>
+        <h2 id="titulo-form">Nova nota fiscal</h2>
+        <p class="modal-sub" id="subtitulo-form">Preencha os dados abaixo. Campos com * são obrigatórios.</p>
       </div>
-    </form>
-  </section>
-</main>
+      <button type="button" class="btn-icone" data-fechar aria-label="Fechar"><svg><use href="#i-fechar"/></svg></button>
+    </header>
+
+    <div class="modal-corpo">
+      <div class="alerta-form" id="alerta-form" role="alert" hidden></div>
+
+      <section class="secao-form">
+        <h3><span class="secao-icone"><svg><use href="#i-notas"/></svg></span>Informações da nota fiscal</h3>
+        <div class="grade grade-3">
+          <div class="campo">
+            <label for="n-data">Data de emissão *</label>
+            <input id="n-data" type="date" required aria-describedby="erro-n-data">
+            <p class="erro-campo" id="erro-n-data"></p>
+          </div>
+          <div class="campo">
+            <span class="rotulo">Identificador</span>
+            <p class="valor-fixo" id="n-id">Gerado automaticamente</p>
+          </div>
+          <div class="campo">
+            <span class="rotulo">Origem</span>
+            <p class="valor-fixo" id="n-origem"><span class="selo selo-elastico">Elasticsearch</span></p>
+          </div>
+        </div>
+      </section>
+
+      <div class="grade grade-2 participantes">
+        <section class="secao-form">
+          <h3><span class="secao-icone"><svg><use href="#i-vendedor"/></svg></span>Dados do vendedor</h3>
+          <div class="campo">
+            <label for="v-nome">Nome ou razão social *</label>
+            <input id="v-nome" type="text" maxlength="255" required autocomplete="off" aria-describedby="erro-v-nome">
+            <p class="erro-campo" id="erro-v-nome"></p>
+          </div>
+          <div class="grade grade-doc">
+            <div class="campo">
+              <label for="v-documento">CPF ou CNPJ *</label>
+              <input id="v-documento" type="text" maxlength="30" required autocomplete="off" inputmode="numeric" aria-describedby="erro-v-documento">
+              <p class="erro-campo" id="erro-v-documento"></p>
+            </div>
+            <div class="campo">
+              <label for="v-tipo">Tipo</label>
+              <select id="v-tipo"><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select>
+            </div>
+          </div>
+        </section>
+
+        <section class="secao-form">
+          <h3><span class="secao-icone"><svg><use href="#i-comprador"/></svg></span>Dados do comprador</h3>
+          <div class="campo">
+            <label for="c-nome">Nome ou razão social *</label>
+            <input id="c-nome" type="text" maxlength="255" required autocomplete="off" aria-describedby="erro-c-nome">
+            <p class="erro-campo" id="erro-c-nome"></p>
+          </div>
+          <div class="grade grade-doc">
+            <div class="campo">
+              <label for="c-documento">CPF ou CNPJ *</label>
+              <input id="c-documento" type="text" maxlength="30" required autocomplete="off" inputmode="numeric" aria-describedby="erro-c-documento">
+              <p class="erro-campo" id="erro-c-documento"></p>
+            </div>
+            <div class="campo">
+              <label for="c-tipo">Tipo</label>
+              <select id="c-tipo"><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="secao-form">
+        <div class="secao-titulo-acao">
+          <h3><span class="secao-icone"><svg><use href="#i-produto"/></svg></span>Produtos e itens</h3>
+          <button type="button" class="btn btn-secundario btn-pequeno" id="btn-add-item"><svg><use href="#i-mais"/></svg>Adicionar produto</button>
+        </div>
+        <div id="itens" class="itens"></div>
+        <div class="itens-vazio" id="itens-vazio" hidden>
+          <svg><use href="#i-produto"/></svg>
+          <p>Nenhum produto adicionado. Uma nota pode ser salva sem itens, mas recomenda-se informá-los.</p>
+        </div>
+      </section>
+
+      <section class="secao-form secao-resumo">
+        <h3><span class="secao-icone"><svg><use href="#i-calc"/></svg></span>Resumo financeiro</h3>
+        <div class="resumo-financeiro">
+          <dl class="resumo-numeros">
+            <div><dt>Produtos</dt><dd id="r-qtd-itens">0</dd></div>
+            <div><dt>Soma dos itens</dt><dd id="r-soma">R$ 0,00</dd></div>
+          </dl>
+          <div class="campo campo-total">
+            <label for="n-valor">Valor total da nota (R$) *</label>
+            <div class="input-com-botao">
+              <input id="n-valor" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="erro-n-valor aviso-total">
+              <button type="button" class="btn btn-secundario" id="btn-somar" title="Preencher com a soma dos itens">Usar soma</button>
+            </div>
+            <p class="erro-campo" id="erro-n-valor"></p>
+            <p class="aviso-campo" id="aviso-total" hidden></p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="modal-rodape">
+      <button type="button" class="btn btn-secundario" data-fechar>Cancelar</button>
+      <button type="submit" class="btn btn-primario" id="btn-salvar"><span class="spinner spinner-claro" aria-hidden="true" hidden></span><span class="rotulo-btn">Salvar nota fiscal</span></button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Detalhes -->
+<dialog class="modal modal-largo" id="modal-detalhe" aria-labelledby="titulo-detalhe">
+  <header class="modal-cabecalho">
+    <div>
+      <h2 id="titulo-detalhe">Nota fiscal</h2>
+      <p class="modal-sub" id="subtitulo-detalhe"></p>
+    </div>
+    <button type="button" class="btn-icone" data-fechar aria-label="Fechar"><svg><use href="#i-fechar"/></svg></button>
+  </header>
+  <div class="modal-corpo" id="corpo-detalhe"></div>
+  <footer class="modal-rodape">
+    <button type="button" class="btn btn-secundario" data-fechar>Fechar</button>
+    <button type="button" class="btn btn-primario" id="btn-detalhe-editar"><svg><use href="#i-editar"/></svg>Editar nota</button>
+  </footer>
+</dialog>
+
+<!-- Confirmação de exclusão -->
+<dialog class="modal modal-pequeno" id="modal-excluir" aria-labelledby="titulo-excluir" aria-describedby="texto-excluir">
+  <div class="confirmacao">
+    <span class="confirmacao-icone"><svg><use href="#i-excluir"/></svg></span>
+    <h2 id="titulo-excluir">Excluir nota fiscal?</h2>
+    <p id="texto-excluir"></p>
+    <p class="confirmacao-aviso">Esta ação não pode ser desfeita.</p>
+  </div>
+  <footer class="modal-rodape">
+    <button type="button" class="btn btn-secundario" data-fechar autofocus>Cancelar</button>
+    <button type="button" class="btn btn-perigo" id="btn-confirmar-exclusao"><span class="spinner spinner-claro" aria-hidden="true" hidden></span><span class="rotulo-btn">Excluir nota</span></button>
+  </footer>
+</dialog>
+
+<!-- Notificações -->
+<div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
 <script src="/crud/static/crud.js"></script>
 </body>
 </html>
