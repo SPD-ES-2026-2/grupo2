@@ -22,21 +22,12 @@ NORMALIZAÇÃO (TODO do integrante 7)
   quando o parâmetro é False. Na linha de comando: `--normalizar` liga a normalização.
 """
 import argparse
-import re
 import sqlite3
 from collections import defaultdict
 
 from src import config
+from src.integracao.normalizador import limpar_documento, normalizar_documento  # noqa: F401
 from src.persistencia import odm
-
-
-def limpar_documento(doc: str) -> tuple[str, str]:
-    """(código antigo, mantido para o integrante 7 reaproveitar em normalizar_nota)
-    Remove máscaras/prefixos e retorna (documento_limpo, tipo_pessoa)."""
-    digitos = re.sub(r"\D", "", doc or "")
-    if len(digitos) <= 11:
-        return digitos.zfill(11), "PF"
-    return digitos.zfill(14), "PJ"
 
 
 # ---------------------------------------------------------------------------
@@ -64,7 +55,7 @@ def normalizar_nota(doc: dict, desativar_normalizacao: bool = True) -> dict:
     """
     if desativar_normalizacao:
         return doc
-    raise NotImplementedError("Integrante 7: implemente a normalização (veja a docstring).")
+    return normalizar_documento(doc)  # regras em src/integracao/normalizador.py
 
 
 # ---------------------------------------------------------------------------
