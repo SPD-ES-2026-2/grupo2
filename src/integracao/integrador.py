@@ -22,12 +22,14 @@ NORMALIZAÇÃO (TODO do integrante 7)
   quando o parâmetro é False. Na linha de comando: `--normalizar` liga a normalização.
 """
 import argparse
+import json
 import sqlite3
 from collections import defaultdict
 
 from elasticsearch import helpers
 
 from src import config
+from src.integracao import outbox
 from src.integracao.normalizador import (limpar_documento, limpar_gtin,  # noqa: F401
                                          normalizar_documento, normalizar_texto)
 from src.persistencia import odm
@@ -293,14 +295,86 @@ def sincronizar_elastic_para_relacional(db_path=None, es=None) -> dict:
     return rel
 
 
+# ---------------------------------------------------------------------------
+# BOOTSTRAP (carga inicial segura) e SINCRONIZAÇÃO CONTÍNUA
+# ---------------------------------------------------------------------------
+def bootstrap_relacional_para_elastic(db_path=None, es=None, forcar: bool = False) -> dict:
+    """Primeira carga completa SQLite -> Elastic (com normalização, igual aos eventos).
+    Se o índice JÁ TEM documentos, recusa (RuntimeError), pois a rotina apaga o índice.
+    Com forcar=True: antes de apagar, importa as notas só-do-Elastic para o SQLite
+    (sincronizar_elastic_para_relacional), para não perder nada."""
+    es = es or odm.get_client()
+    existe = es.indices.exists(index=config.ES_INDEX)
+    if existe and es.count(index=config.ES_INDEX)["count"] > 0:
+        if not forcar:
+            raise RuntimeError(
+                f"O índice '{config.ES_INDEX}' já tem documentos: o bootstrap apagaria tudo. "
+                "Use a sincronização contínua (consumidor) ou rode com --forcar.")
+        sincronizar_elastic_para_relacional(db_path, es)
+    return sincronizar_relacional_para_elastic(db_path, es, desativar_normalizacao=False)
+
+
+def _assinatura(doc: dict) -> str:
+    d = dict(doc)
+    d["id_nota"] = None if d.get("id_nota") is None else str(d["id_nota"])
+    return json.dumps(d, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def reconciliar(db_path=None, es=None, corrigir: bool = False) -> dict:
+    """Compara SQLite x Elastic (somente notas com origem relacional) e acusa divergências:
+      faltando_no_elastic | sobrando_no_elastic | divergentes.
+    corrigir=True NÃO escreve no Elastic: enfileira eventos no outbox para o fluxo normal
+    (publicador -> RabbitMQ -> consumidor) consertar. É rede de segurança, não o mecanismo principal.
+    Eventos ainda pendentes no outbox podem aparecer como divergência passageira."""
+    es = es or odm.get_client()
+    esperado = {d["id_nota"]: d for d in montar_documentos(db_path, desativar_normalizacao=False)}
+    no_elastic, so_elastic = {}, 0
+    for hit in _ler_documentos_elastic(es):
+        if hit["_source"].get("origem") == "elastico":
+            so_elastic += 1                      # ainda não importada: assunto do sync inverso
+            continue
+        no_elastic[str(hit["_id"])] = hit["_source"]
+
+    faltando = sorted(i for i in esperado if str(i) not in no_elastic)
+    sobrando = sorted(int(i) for i in no_elastic if i.isdigit() and int(i) not in esperado)
+    divergentes = sorted(
+        i for i in esperado if str(i) in no_elastic
+        and _assinatura(normalizar_nota(no_elastic[str(i)], False)) != _assinatura(esperado[i]))
+    rel = {"faltando_no_elastic": faltando, "sobrando_no_elastic": sobrando,
+           "divergentes": divergentes, "pendentes_de_importacao": so_elastic}
+    if corrigir and (faltando or sobrando or divergentes):
+        conn = outbox.conectar(db_path)
+        try:
+            for tipo, ids in (("nota.criada", faltando), ("nota.excluida", sobrando),
+                              ("nota.atualizada", divergentes)):
+                for id_nota in ids:
+                    outbox.registrar_evento(conn, tipo, id_nota)
+        finally:
+            conn.close()
+    resumo = {k: (len(v) if isinstance(v, list) else v) for k, v in rel.items()}
+    print(f"[integrador] reconciliação: {resumo}")
+    return rel
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Integrador relacional <-> Elasticsearch")
-    parser.add_argument("--sentido", choices=["relacional-para-elastic", "elastic-para-relacional"],
-                        default="relacional-para-elastic")
+    parser.add_argument("--sentido", default="bootstrap",
+                        choices=["bootstrap", "relacional-para-elastic", "elastic-para-relacional",
+                                 "reconciliar"],
+                        help="bootstrap (padrão): carga inicial SEGURA; relacional-para-elastic: "
+                             "carga antiga que APAGA o índice")
     parser.add_argument("--normalizar", action="store_true",
-                        help="liga a normalização (desativar_normalizacao=False)")
+                        help="só para relacional-para-elastic: liga a normalização")
+    parser.add_argument("--forcar", action="store_true",
+                        help="bootstrap em índice que já tem dados (importa o que for só-Elastic antes)")
+    parser.add_argument("--corrigir", action="store_true",
+                        help="reconciliar: enfileira eventos no outbox para corrigir as divergências")
     args = parser.parse_args()
-    if args.sentido == "relacional-para-elastic":
+    if args.sentido == "bootstrap":
+        bootstrap_relacional_para_elastic(forcar=args.forcar)
+    elif args.sentido == "relacional-para-elastic":
         sincronizar_relacional_para_elastic(desativar_normalizacao=not args.normalizar)
-    else:
+    elif args.sentido == "elastic-para-relacional":
         sincronizar_elastic_para_relacional()
+    else:
+        reconciliar(corrigir=args.corrigir)
