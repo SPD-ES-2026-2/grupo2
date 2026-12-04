@@ -25,8 +25,11 @@ import argparse
 import sqlite3
 from collections import defaultdict
 
+from elasticsearch import helpers
+
 from src import config
-from src.integracao.normalizador import limpar_documento, normalizar_documento  # noqa: F401
+from src.integracao.normalizador import (limpar_documento, limpar_gtin,  # noqa: F401
+                                         normalizar_documento, normalizar_texto)
 from src.persistencia import odm
 
 
@@ -137,55 +140,157 @@ def sincronizar_relacional_para_elastic(db_path=None, es=None,
 
 
 # ---------------------------------------------------------------------------
-# ELASTIC -> RELACIONAL  (Integrante 7: implemente)
+# ELASTIC -> RELACIONAL
 # ---------------------------------------------------------------------------
+def _ler_documentos_elastic(es):
+    """Todos os documentos do índice (scroll). Isolado numa função para facilitar testes."""
+    return helpers.scan(es, index=config.ES_INDEX, query={"query": {"match_all": {}}})
+
+
+def _texto_numero(valor: float) -> str:
+    """6.0 -> '6' ; 2419.32 -> '2419.32' (quantidade/valor_unitario são VARCHAR no relacional)."""
+    return str(int(valor)) if float(valor).is_integer() else str(valor)
+
+
+class _Resolvedor:
+    """Resolve entidades por CHAVE NATURAL (sem duplicar) usando UMA conexão/transação."""
+
+    def __init__(self, conn, relatorio):
+        self.conn, self.rel = conn, relatorio
+        self.participantes = {}      # documento só com dígitos -> id_participante
+        self.produtos_gtin = {}      # gtin válido -> id_produto
+        self.produtos_nome = {}      # (nome normalizado, unidade) -> id_produto
+        for id_p, doc in conn.execute(
+                "SELECT id_participante, documento FROM participante ORDER BY id_participante"):
+            self.participantes.setdefault(limpar_documento(doc)[0], id_p)   # mantém o 1º (nome já existente)
+        for id_p, nome, gtin, un in conn.execute(
+                "SELECT id_produto, nome_produto, gtin, unidade FROM produto ORDER BY id_produto"):
+            if limpar_gtin(gtin):
+                self.produtos_gtin.setdefault(limpar_gtin(gtin), id_p)
+            self.produtos_nome.setdefault((normalizar_texto(nome), normalizar_texto(un)), id_p)
+
+    def participante(self, p: dict) -> int:
+        chave = p["documento"]
+        if chave not in self.participantes:
+            cur = self.conn.execute("INSERT INTO participante (nome, documento) VALUES (?, ?)",
+                                    (p["nome"], chave))
+            self.participantes[chave] = cur.lastrowid
+            self.rel["participantes_novos"] += 1
+        return self.participantes[chave]
+
+    def produto(self, item: dict) -> int:
+        gtin = limpar_gtin(item.get("gtin"))
+        unidade = normalizar_texto(item.get("unidade")) or "UN"      # unidade é NOT NULL
+        nome = normalizar_texto(item.get("nome_produto"))
+        achado = self.produtos_gtin.get(gtin) if gtin else self.produtos_nome.get((nome, unidade))
+        if achado is not None:
+            return achado
+        cur = self.conn.execute("INSERT INTO produto (nome_produto, gtin, unidade) VALUES (?, ?, ?)",
+                                (nome, gtin, unidade))
+        if gtin:
+            self.produtos_gtin[gtin] = cur.lastrowid
+        self.produtos_nome.setdefault((nome, unidade), cur.lastrowid)
+        self.rel["produtos_novos"] += 1
+        return cur.lastrowid
+
+    def nota(self, doc: dict, id_vendedor: int, id_comprador: int) -> tuple[int, bool]:
+        """(id_nota, criada_agora). id_nota informado e existente / chave natural existente -> reutiliza."""
+        if doc.get("id_nota") is not None:
+            if self.conn.execute("SELECT 1 FROM nota_fiscal WHERE id_nota = ?", (doc["id_nota"],)).fetchone():
+                return int(doc["id_nota"]), False
+        else:
+            achada = self.conn.execute(
+                "SELECT id_nota FROM nota_fiscal WHERE data_emissao = ? AND valor_total = ? "
+                "AND id_vendedor = ? AND id_comprador = ?",
+                (doc["data_emissao"], doc["valor_total"], id_vendedor, id_comprador)).fetchone()
+            if achada:
+                return achada[0], False
+        cur = self.conn.execute(
+            "INSERT INTO nota_fiscal (id_nota, data_emissao, valor_total, id_vendedor, id_comprador) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (doc.get("id_nota"), doc["data_emissao"], doc["valor_total"], id_vendedor, id_comprador))
+        return cur.lastrowid, True
+
+    def item(self, id_nota: int, id_produto: int, item: dict) -> bool:
+        qtd, unit = item.get("quantidade"), item.get("valor_unitario")
+        if qtd is None or unit is None:
+            return False
+        total = item.get("valor_total")
+        total = round(qtd * unit, 2) if total is None else total
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO item_nota (id_nota, id_produto, quantidade, valor_unitario, valor_total) "
+            "VALUES (?, ?, ?, ?, ?)", (id_nota, id_produto, _texto_numero(qtd), _texto_numero(unit), total))
+        return cur.rowcount == 1
+
+
 def sincronizar_elastic_para_relacional(db_path=None, es=None) -> dict:
     """
-    ======================== GUIA PARA O INTEGRANTE 7 ========================
-    Objetivo: levar para o relacional o que existe no Elastic e ainda não está lá, SEM criar
-    duplicatas. Deve ser IDEMPOTENTE: rodar duas vezes seguidas não altera nada na segunda.
+    Leva para o SQLite as notas criadas direto no Elastic (origem="elastico"). IDEMPOTENTE.
 
-    1. Ler os documentos:
-         from elasticsearch import helpers
-         for hit in helpers.scan(es, index=config.ES_INDEX, query={"query": {"match_all": {}}}):
-             hit["_source"]
-       - origem == "elastico" (criados pela API REST do integrante 5): ainda não existem no
-         relacional; são os candidatos principais.
-       - origem == "relacional": já têm id_nota. Decida e documente: ignorar ou aplicar update.
-
-    2. Use UMA conexão sqlite3 (PRAGMA foreign_keys=ON) e uma única transação: commit no fim,
-       rollback em qualquer erro. (As funções create_* de src/persistencia/orm.py abrem uma
-       conexão por chamada; para a transação única, prefira SQL direto aqui.)
-
-    3. Resolva as entidades por CHAVE NATURAL antes de inserir (SELECT primeiro):
-       a) participante: chave = documento só com dígitos (veja limpar_documento). Existe ->
-          reutilize o id; senão INSERT. O mesmo documento aparece com nomes diferentes no
-          banco (163 casos): mantenha o nome já existente.
-       b) produto: chave = gtin (se válido); senão (nome_produto, unidade). 'unidade' é NOT NULL.
-       c) nota_fiscal: id_nota != None e já existe -> não reinsira. id_nota == None -> chave
-          (data_emissao, valor_total, id_vendedor, id_comprador); existe -> reutilize;
-          senão INSERT e use cursor.lastrowid.
-       d) item_nota: PK (id_nota, id_produto) -> INSERT OR IGNORE / ON CONFLICT. Mesmo produto
-          2x na mesma nota colide na PK: decida (somar ou ignorar) e registre no relatório.
-          quantidade e valor_unitario são VARCHAR no relacional: grave str(valor).
-
-    4. ANTI-DUPLICATA: após inserir uma nota nova, atualize o documento no Elastic:
-         odm.update_nota_doc(hit["_id"], {"id_nota": novo_id, "origem": "relacional"}, refresh=True)
-       Assim a próxima execução já a enxerga como sincronizada.
-
-    5. Normalização: os dados lidos do Elastic devem passar por `normalizar_nota(doc,
-       desativar_normalizacao=False)` ANTES de resolver as chaves naturais acima (senão
-       "CNPJ: 12.345..." e "12345..." virariam participantes diferentes).
-
-    6. Devolva e imprima um relatório: {"lidos", "notas_inseridas", "notas_ja_existentes",
-       "participantes_novos", "produtos_novos", "itens_inseridos", "itens_ignorados"}.
-
-    ATENÇÃO: a carga relacional -> Elastic APAGA o índice; notas só do Elastic que ainda não
-    passaram por esta função se perdem. Sugestão: crie `sincronizar()` que roda esta função e
-    em seguida sincronizar_relacional_para_elastic().
-    ==========================================================================
+    * origem == "relacional": IGNORADAS (decisão: o SQLite é a fonte da verdade dessas notas;
+      alterações nelas chegam pelos eventos do outbox, não por esta importação).
+    * origem == "elastico": normaliza -> resolve participante/produto por chave natural ->
+      insere nota e itens. UMA conexão, UMA transação; qualquer erro -> rollback de tudo.
+    * Item repetido (mesmo produto 2x na mesma nota) colide na PK: o 2º é IGNORADO e contado
+      em `itens_ignorados`.
+    * Só DEPOIS do commit o documento do Elastic é regravado com _id = novo id_nota e
+      origem="relacional" (e o documento antigo, de _id automático, é removido). Se isso falhar,
+      basta rodar de novo: a chave natural da nota evita duplicar no SQLite.
     """
-    raise NotImplementedError("Integrante 7: implemente seguindo o guia na docstring.")
+    es = es or odm.get_client()
+    rel = dict.fromkeys(("lidos", "notas_inseridas", "notas_ja_existentes", "participantes_novos",
+                         "produtos_novos", "itens_inseridos", "itens_ignorados",
+                         "ignorados_origem_relacional", "invalidos"), 0)
+    rel["erros"] = []
+    pendentes_elastic = []           # (_id antigo, id_nota novo, documento final)
+
+    conn = sqlite3.connect(db_path or config.DB_RELACIONAL_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        r = _Resolvedor(conn, rel)
+        for hit in _ler_documentos_elastic(es):
+            rel["lidos"] += 1
+            fonte = hit["_source"]
+            if fonte.get("origem") == "relacional":
+                rel["ignorados_origem_relacional"] += 1
+                continue
+            try:
+                doc = normalizar_nota(fonte, desativar_normalizacao=False)
+                odm.validar_nota(doc, estrito=True)
+            except ValueError as erro:
+                rel["invalidos"] += 1
+                rel["erros"].append(f"{hit['_id']}: {erro}")
+                continue
+
+            id_v, id_c = r.participante(doc["vendedor"]), r.participante(doc["comprador"])
+            id_nota, criada = r.nota(doc, id_v, id_c)
+            doc["vendedor"]["id_participante"], doc["comprador"]["id_participante"] = id_v, id_c
+            if criada:
+                rel["notas_inseridas"] += 1
+            else:
+                rel["notas_ja_existentes"] += 1
+            for item in doc.get("itens", []):
+                id_p = r.produto(item)
+                item["id_produto"] = id_p
+                if criada:
+                    rel["itens_inseridos" if r.item(id_nota, id_p, item) else "itens_ignorados"] += 1
+            doc["id_nota"], doc["origem"] = id_nota, "relacional"
+            pendentes_elastic.append((hit["_id"], id_nota, doc))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    for id_antigo, id_nota, doc in pendentes_elastic:      # já com o SQLite confirmado
+        es.index(index=config.ES_INDEX, id=str(id_nota), document=doc)
+        if str(id_antigo) != str(id_nota):
+            es.delete(index=config.ES_INDEX, id=id_antigo)
+    if pendentes_elastic:
+        es.indices.refresh(index=config.ES_INDEX)
+    print(f"[integrador] elastic -> relacional: { {k: v for k, v in rel.items() if k != 'erros'} }")
+    return rel
 
 
 if __name__ == "__main__":
@@ -193,7 +298,7 @@ if __name__ == "__main__":
     parser.add_argument("--sentido", choices=["relacional-para-elastic", "elastic-para-relacional"],
                         default="relacional-para-elastic")
     parser.add_argument("--normalizar", action="store_true",
-                        help="liga a normalização (desativar_normalizacao=False); exige o trabalho do integrante 7")
+                        help="liga a normalização (desativar_normalizacao=False)")
     args = parser.parse_args()
     if args.sentido == "relacional-para-elastic":
         sincronizar_relacional_para_elastic(desativar_normalizacao=not args.normalizar)
