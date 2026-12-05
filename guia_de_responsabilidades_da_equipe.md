@@ -65,7 +65,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 4 — Migração para ORM (SQLAlchemy) e ODM (`elasticsearch-dsl`)
 
 * **Responsável** — Amanda Soares.
-* **Estado** — **Pronto**. `src/persistencia/orm.py` executa todo o CRUD pelo ORM SQLAlchemy (`SessionLocal` e as classes de `models.py`) e `src/persistencia/odm.py` executa o CRUD documental pelo ODM (`NotaFiscalDoc.save/get/update/delete`, `Search` e `Q`). Os nomes, parâmetros e retornos das funções, o `orm.DB_PATH` e o `ErroIntegridade` foram preservados. Verificação: os dois módulos compilam e os consumidores (`modelo_base.py`, integrador e busca) usam apenas funções que continuam existentes. A suíte (`pytest`) e a execução do `odm.py` com um Elasticsearch ativo ficam por validar.
+* **Estado** — **Pronto**. `src/persistencia/orm.py` executa todo o CRUD pelo ORM SQLAlchemy (`SessionLocal` e as classes de `models.py`) e `src/persistencia/odm.py` executa o CRUD documental pelo ODM (`NotaFiscalDoc.save/get/update/delete`, `Search` e `Q`). Os nomes, parâmetros e retornos das funções, o `orm.DB_PATH` e o `ErroIntegridade` foram preservados. A revisão do commit `e91ea25` confirmou a sintaxe dos dois módulos e as assinaturas de 21 operações relacionais e de 7 operações documentais. A suíte (`pytest`) e a execução do `odm.py` com um Elasticsearch ativo ficam por validar. [Relatório individual](docs/amanda-soares.md)
 * **Arquivos:** `src/persistencia/orm.py` e `src/persistencia/odm.py`
 * **Dependência:** Atua após os Integrantes 3 e 5 implementarem as operações CRUD iniciais com SQL e queries em *hardcode*.
 * **Responsabilidades:**
@@ -90,7 +90,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ### Integrante 6 — Testes Unitários das Camadas de Persistência
 
-* **Responsável** — A confirmar.
+* **Responsável** — Amanda Soares, conforme a atribuição registrada no README em `14a1e35`.
 * **Estado** — **Pendente**. `tests/test_persistencia.py` contém o roteiro e `tests/schema_teste.sql` contém o esquema de teste. Falta implementar os casos automatizados da suíte de CRUD, integridade e validação das duas camadas. Os testes da interface desktop estão registrados na entrega do integrante 3.
 * **Arquivos:** `tests/test_persistencia.py` e `tests/schema_teste.sql`
 * **Responsabilidades:**
