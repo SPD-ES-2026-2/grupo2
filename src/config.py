@@ -9,8 +9,18 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 
-# Banco relacional SQLite (arquivo SEM extensão, entregue pelo integrante 1).
+# Banco relacional SQLite (gerado localmente pela carga inicial).
 DB_RELACIONAL_PATH = Path(os.getenv("DB_RELACIONAL_PATH", BASE_DIR / "database" / "db_relacional"))
+
+
+def exigir_banco_relacional(caminho: str | Path | None = None) -> Path:
+    banco = Path(caminho) if caminho is not None else DB_RELACIONAL_PATH
+    if not banco.is_file():
+        raise FileNotFoundError(
+            f"Banco SQLite ausente em {banco}. Execute python -m database.scripts.inicializar_banco."
+        )
+    return banco
+
 
 # Elasticsearch (container de infra/docker-compose.yml, sem segurança).
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")

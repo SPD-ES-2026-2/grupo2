@@ -13,6 +13,7 @@ CONTRATO
 Datas entram como 'AAAA-MM-DD' (str ou date) e saem como str.
 quantidade e valor_unitario são VARCHAR no banco: sempre str.
 """
+import sqlite3
 from contextlib import contextmanager
 from datetime import date
 
@@ -21,6 +22,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import joinedload, selectinload, sessionmaker
 from sqlalchemy.pool import NullPool
 
+from src import config
 from src.persistencia import models
 from src.persistencia.models import DB_PATH, ItemNota, NotaFiscal, Participante, Produto
 
@@ -41,7 +43,10 @@ _fabricas: dict[str, sessionmaker] = {}
 
 
 def _fabrica_sessoes() -> sessionmaker:
-    caminho = str(DB_PATH)
+    try:
+        caminho = str(config.exigir_banco_relacional(DB_PATH))
+    except FileNotFoundError as erro:
+        raise sqlite3.OperationalError(str(erro)) from erro
     if caminho == str(models.DB_PATH):
         return models.SessionLocal
     if caminho not in _fabricas:
