@@ -68,7 +68,7 @@ def normalizar_nota(doc: dict, desativar_normalizacao: bool = True) -> dict:
 # ---------------------------------------------------------------------------
 def montar_documentos(db_path=None, desativar_normalizacao: bool = True) -> list[dict]:
     """Lê o SQLite (JOINs em memória, 3 consultas) e devolve 1 documento por nota fiscal."""
-    conn = sqlite3.connect(db_path or config.DB_RELACIONAL_PATH)
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
     conn.row_factory = sqlite3.Row
     try:
         participantes = {
@@ -246,7 +246,7 @@ def sincronizar_elastic_para_relacional(db_path=None, es=None) -> dict:
     rel["erros"] = []
     pendentes_elastic = []           # (_id antigo, id_nota novo, documento final)
 
-    conn = sqlite3.connect(db_path or config.DB_RELACIONAL_PATH)
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         r = _Resolvedor(conn, rel)
@@ -370,6 +370,10 @@ if __name__ == "__main__":
     parser.add_argument("--corrigir", action="store_true",
                         help="reconciliar: enfileira eventos no outbox para corrigir as divergências")
     args = parser.parse_args()
+    try:
+        config.exigir_banco_relacional()
+    except FileNotFoundError as erro:
+        parser.exit(1, f"{erro}\n")
     if args.sentido == "bootstrap":
         bootstrap_relacional_para_elastic(forcar=args.forcar)
     elif args.sentido == "relacional-para-elastic":
