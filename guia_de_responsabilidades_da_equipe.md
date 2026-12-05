@@ -23,8 +23,8 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 1 — Banco de Dados Relacional
 
 * **Responsável** — Deivison Oliveira da Silva.
-* **Estado** — **Pronto**. O commit `ab88024` incluiu o banco populado e o script de carga. O commit `c4f1a4c` registra o responsável. A verificação do SQLite confirmou a integridade do banco, as chaves estrangeiras e 15.000 notas fiscais.
-* **Arquivos:** `database/db_relacional` e `database/scripts/*`
+* **Estado** — **Pronto**. Deivison incluiu o banco e o gerador em `ab88024`, registrou a responsabilidade em `c4f1a4c` e ampliou a base em `dedefb8`. A exportação `database/carga_inicial.sql.gz` permite restaurar as 33.699 notas e suas relações com `python -m database.scripts.inicializar_banco`. O teste `tests/test_inicializacao_banco.py` verifica a restauração e a preservação dos dados locais.
+* **Arquivos** — `database/carga_inicial.sql.gz`, `database/scripts/inicializar_banco.py`, `database/scripts/popular_banco.py` e o arquivo local `database/db_relacional`.
 * **Responsabilidades:**
   * Criar e popular o banco SQLite chamado exatamente **`db_relacional`** (sem extensão) antes do início das demais tarefas.
   * Garantir a estrutura física das 4 tabelas (`participante`, `produto`, `nota_fiscal`, `item_nota`) e a injeção controlada de inconsistências nas colunas suscetíveis a erro (`participante.nome`, `participante.documento`, `produto.nome_produto` e `produto.gtin`).
@@ -34,14 +34,15 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 2 — Infraestrutura Docker e Carga Inicial no Elasticsearch
 
 * **Responsável** — Mateus Almeida.
-* **Estado** — **Pronto**. Mateus Almeida (que também é o responsável pelos integrantes 6 e 8) entregou a infraestrutura, os scripts de inicialização, a configuração compartilhada, o servidor HTTP e a documentação do mapping em `8e46051`. Moisés Ferreira implementou a carga inicial no integrador em `54a0522`. A configuração do Compose passou na validação e a carga preparou 15.000 documentos com um cliente Elasticsearch simulado. A indexação em um Elasticsearch ativo segue por verificar.
+* **Estado** — **Pronto**. Mateus Almeida (que também é o responsável pelos integrantes 6 e 8) entregou a infraestrutura, os scripts de inicialização, a configuração compartilhada, o servidor HTTP e a documentação do mapping em `8e46051`. Moisés Ferreira implementou a carga inicial no integrador em `54a0522`. Em 05/12/2026, `python -m src.integracao.integrador` indexou as 33.699 notas restauradas em um Elasticsearch 8.13.4 e a consulta em `/busca` encontrou a nota testada.
 * **Arquivos:** `infra/`, `src/config.py`, `src/aplicacao/servidor.py` e `src/integracao/integrador.py` (carga inicial SQLite → Elasticsearch)
 * **Responsabilidades:**
   1. **Subir o Elasticsearch:** Configurar e executar o `infra/docker-compose.yml` para disponibilizar o Elasticsearch na rede local (`http://localhost:9200`).
-  2. **Carga Inicial:** Assim que o `db_relacional` estiver disponível em `database/`, executar `src/integracao/integrador.py` para realizar a primeira indexação dos dados no Elasticsearch, utilizando as classes/funções de `src/persistencia/odm.py`.
+  2. **Carga Inicial:** Gerar o SQLite com `python -m database.scripts.inicializar_banco` e executar `python -m src.integracao.integrador` para indexar as notas no Elasticsearch.
   3. **Documentar o Mapping:** Garantir que a estrutura de mapeamento (`NotaFiscalDoc`, `ParticipanteDoc` e `ItemNotaDoc` definidos em `src/persistencia/odm.py`) esteja explicitamente documentada no `README.md` para consulta dos demais integrantes.
 * **Comandos de referência:**
   ```bash
+  python -m database.scripts.inicializar_banco
   docker compose -f infra/docker-compose.yml up -d
   python -m src.integracao.integrador
   ```
@@ -159,7 +160,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ## 4. Atualizações da versão mesclada (leia antes de começar)
 
-* **Comandos atuais** — `bash infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`), `python -m src.integracao.integrador` e `python -m src.aplicacao.servidor`. Os casos automatizados da suíte de persistência ainda estão pendentes.
+* **Comandos atuais** — `python -m database.scripts.inicializar_banco` cria o SQLite local. `bash infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`) usa essa base para a primeira carga no Elasticsearch. `python -m src.aplicacao.servidor` abre as interfaces web.
 * **Configuração:** `src/config.py` (banco, URL/índice do Elastic, porta). Os módulos leem `config.X` na hora da chamada.
 * **Carga relacional → Elastic:** apaga o índice e recria do zero a cada execução (vale só o que vem do relacional).
 * **`orm.py` e `odm.py`** — o CRUD usa SQLAlchemy e `elasticsearch-dsl`. As interfaces dos integrantes 3 e 5 consomem esse contrato, que permanece o mesmo. O `odm.py` expõe `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc` e `create_notas_doc_em_lote`.

@@ -51,6 +51,14 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+Em uma cópia nova, crie e popule o SQLite antes de usar o desktop, a carga do Elasticsearch ou o outbox:
+
+```bash
+python -m database.scripts.inicializar_banco
+```
+
+O comando restaura os registros de demonstração em `database/db_relacional`. Se o arquivo já existe, use a base existente ou configure `DB_RELACIONAL_PATH` para recriá-la em outro caminho.
+
 ### 2. Subir a infraestrutura (Docker)
 
 Escolha **uma** das opções.
@@ -75,7 +83,7 @@ Espere o Elasticsearch ficar pronto (leva de 30 a 60 segundos):
 curl http://localhost:9200
 ```
 
-> **Alternativa com script.** `infra/iniciar.sh` (Linux/macOS) sobe o Elasticsearch e o RabbitMQ e, com `--popular`, já roda a carga inicial. O `infra/iniciar.bat` (Windows) sobe **apenas o Elasticsearch**. O `--kibana` sobe o Kibana junto. Para ter o mesmo resultado em qualquer sistema, prefira os comandos `docker compose` acima.
+> **Alternativa com script.** `infra/iniciar.sh` (Linux/macOS) sobe o Elasticsearch e o RabbitMQ. O `infra/iniciar.bat` (Windows) sobe o Elasticsearch. A opção `--popular` carrega o Elasticsearch a partir do SQLite já inicializado. Use os comandos `docker compose` acima para selecionar os mesmos serviços em qualquer sistema.
 
 ### 3. Carga inicial: SQLite → Elasticsearch
 
@@ -115,7 +123,7 @@ python -m src.integracao.publicador
 python -m src.integracao.consumidor
 ```
 
-> ⚠️ `outbox --instalar` **altera** `database/db_relacional`, que está versionado no Git. Para não alterar o arquivo do repositório, aponte para uma cópia: `DB_RELACIONAL_PATH=/caminho/copia_db python -m src.integracao.outbox --instalar`, e use a mesma variável nos demais processos.
+> `outbox --instalar` instala os gatilhos no banco local. Para testar a sincronização com outra base, configure `DB_RELACIONAL_PATH` com um caminho novo, inicialize a cópia e use esse mesmo caminho no desktop, no integrador e no publicador.
 
 Utilitários do integrador:
 
@@ -198,8 +206,9 @@ python -m pytest
 
 ```
 database/
-  db_relacional              SQLite populado (arquivo sem extensão)
-  scripts/popular_banco.py   gera o banco a partir de resultado_distintos_limpo.json
+  carga_inicial.sql.gz           dados e esquema da base de demonstração
+  scripts/inicializar_banco.py  restaura o SQLite em database/db_relacional
+  scripts/popular_banco.py      geração original a partir do JSON de entrada
 infra/
   docker-compose.yml         Elasticsearch, RabbitMQ e Kibana (opcional)
   iniciar.sh / iniciar.bat   scripts de inicialização
@@ -236,7 +245,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 
 | # | Responsável | Papel | Estado |
 | :--- | :--- | :--- | :--- |
-| 1 | Deivison Oliveira da Silva | Banco SQLite | **Pronto** |
+| 1 | Deivison Oliveira da Silva | Banco SQLite e dados de demonstração | **Pronto** — carga reproduzível a partir do SQL versionado. |
 | 2 | Mateus Almeida | Docker, carga inicial, servidor HTTP e documentação do mapping | **Pronto** |
 | 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** |
 | 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** |
@@ -251,7 +260,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 #### Deivison Oliveira da Silva — Integrante 1 (banco relacional)
 - `ab88024` (25/11): estrutura inicial do projeto, banco `db_relacional` populado, script de geração dos dados e guia de responsabilidades. O Git registra o commit como `sicdavyd`.
 - `c4f1a4c` (25/11): registro do responsável pela criação e pela carga inicial do banco.
-- **Validação:** integridade e chaves estrangeiras verificadas.
+- **Validação:** a carga versionada deriva da base ampliada em `dedefb8`. A restauração preserva as quatro tabelas e suas chaves estrangeiras. [Inicialização do SQLite](#banco-de-dados-sqlite)
 - **Relatório:** [docs/deivison-oliveira-da-silva.md](docs/deivison-oliveira-da-silva.md)
 
 #### Mateus Almeida — Integrantes 2, 6 e 8 (infraestrutura, testes unitários e busca)
@@ -266,7 +275,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - 05/12, `tests/test_busca.py`: testes da busca do integrante 8, também de sua autoria (`rapidfuzz`, consultas, serviço e validação da API `/busca`), sem Elasticsearch.
 - **Validação (integrante 6):** `python -m pytest` passou com 244 testes aprovados, 53 pulados (sem Elasticsearch nem Tkinter) e 2 `xfail`. Três defeitos plantados de propósito no `orm.py` e no `odm.py` foram detectados pelos testes.
 - **Pendências (integrante 6):** executar os 46 testes que exigem Elasticsearch ativo (eles são pulados se ele estiver fora do ar) e corrigir a lacuna do `orm.py` registrada nos testes `xfail`: `create_item_nota` converte `None` em `"None"` e não dispara o `NOT NULL` de `quantidade` e `valor_unitario`.
-- **Validação (integrantes 2 e 8):** o Compose passou na validação e a carga preparou 15.000 documentos com cliente Elasticsearch simulado.
+- **Validação (integrantes 2 e 8):** a base restaurada indexou 33.699 notas no Elasticsearch 8.13.4 e retornou a nota consultada em `/busca`.
 - **Relatório:** [docs/mateus-almeida.md](docs/mateus-almeida.md)
 
 #### Thiago Nascente Borges — Integrante 3 (desktop MVC)
@@ -294,7 +303,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - 03/12 (`8dcc376`, `e83077c`, `9ca33d8`, `f0f7caa`): RabbitMQ no Docker Compose, FastStream no `requirements.txt`, variáveis de conexão em `src/config.py` e RabbitMQ no `iniciar.sh`.
 - 04/12: `0e37d0b` (configuração de mensageria, fila durável, DLQ e retentativas), `1a9beac` (normalizador de CPF/CNPJ, GTIN, texto, números e datas), `4fa1599` (normalização ligada ao integrador), `6e9c9ac` (outbox e publicador), `488118e` (consumidor com retentativas, DLQ e idempotência), `9892d0e` (sincronização Elasticsearch → SQLite), `ed4d2ce` (bootstrap seguro e reconciliação), `bc89a97` (contrato dos eventos) e `8d93122` (testes de integração).
 - **Validação:** testes sem Docker, com Elasticsearch simulado e `TestRabbitBroker`; normalização aplicada às 33.699 notas sem erro.
-- **Pendências:** validar com RabbitMQ e Elasticsearch reais, definir o reprocessamento da DLQ, decidir se o banco com os triggers será versionado e tornar a proteção por `event_id` durável entre reinícios.
+- **Pendências:** validar com RabbitMQ e Elasticsearch reais, definir o reprocessamento da DLQ e tornar a proteção por `event_id` durável entre reinícios. Os triggers são instalados na base local.
 - **Relatório:** [docs/moises-ferreira.md](docs/moises-ferreira.md)
 
 #### Marcelo Akira Inuzuka — inicialização do repositório
@@ -303,7 +312,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 
 ## Banco de dados SQLite
 
-O Git guarda a base populada em `database/db_relacional` e o script `database/scripts/popular_banco.py`. Conteúdo conferido na versão atual:
+O Git guarda o esquema e os registros de demonstração em `database/carga_inicial.sql.gz`, exportados da base ampliada por Deivison em `dedefb8`. Registros, identificadores e sequências são restaurados pelo comando `python -m database.scripts.inicializar_banco`. O SQLite resultante é gerado localmente e ignorado pelo Git.
 
 | Tabela | Registros |
 | :--- | ---: |
@@ -312,7 +321,7 @@ O Git guarda a base populada em `database/db_relacional` e o script `database/sc
 | `produto` | 235 |
 | `item_nota` | 101.308 |
 
-Para regenerar a base, o script precisa de `resultado_distintos_limpo.json`, com a chave `valores_distintos`. **Esse arquivo ainda precisa ser recuperado.** O script recria as quatro tabelas no diretório em que é executado, então, para gerar outra base, rode-o em um diretório separado com o seu próprio JSON, para preservar os registros da base versionada.
+Para reproduzir o processo original de geração de dados sintéticos, `database/scripts/popular_banco.py` ainda requer `resultado_distintos_limpo.json`, com a chave `valores_distintos`. Esse insumo está ausente do Git. O caminho de restauração a partir do SQL já contém os dados prontos e pode ser usado em qualquer cópia do projeto.
 
 ## Mapping do Elasticsearch (índice `notas_fiscais_auditoria`)
 

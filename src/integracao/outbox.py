@@ -69,7 +69,7 @@ DDL = [
 
 
 def instalar(db_path=None) -> None:
-    conn = sqlite3.connect(db_path or config.DB_RELACIONAL_PATH)
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
     try:
         with conn:
             for comando in DDL:
@@ -79,7 +79,7 @@ def instalar(db_path=None) -> None:
 
 
 def conectar(db_path=None) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path or config.DB_RELACIONAL_PATH)
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
