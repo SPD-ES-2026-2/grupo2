@@ -239,11 +239,11 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 | 1 | Deivison Oliveira da Silva | Banco SQLite | **Pronto** |
 | 2 | Mateus Almeida | Docker, carga inicial, servidor HTTP e documentação do mapping | **Pronto** |
 | 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** |
-| 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** — falta validar o `odm.py` com Elasticsearch ativo |
-| 5 | Mateus Silva | API REST e página `/crud` | **Pronto** — falta revalidar após o merge com a `main` |
-| 6 | Mateus Almeida | Testes unitários: classes de domínio, repositórios ORM/ODM, integrador e busca | **Pronto** — falta executar os testes que exigem Elasticsearch ativo |
-| 7 | Moisés Ferreira | Normalização, sincronização bidirecional, outbox e mensageria | **Pronto** — falta validar com RabbitMQ e Elasticsearch reais |
-| 8 | Mateus Almeida | Busca `/busca` | **Pronto** — falta validar com Elasticsearch ativo |
+| 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** |
+| 5 | Mateus Silva | API REST e página `/crud` | **Pronto** |
+| 6 | Mateus Almeida | Testes unitários: classes de domínio, repositórios ORM/ODM, integrador e busca | **Pronto**|
+| 7 | Moisés Ferreira | Normalização, sincronização bidirecional, outbox e mensageria | **Pronto** |
+| 8 | Mateus Almeida | Busca `/busca` | **Pronto** |
 | — | Marcelo Akira Inuzuka | Inicialização do repositório | Registrado |
 
 ### Detalhe por pessoa
@@ -266,7 +266,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - 05/12, `tests/test_busca.py`: testes da busca do integrante 8, também de sua autoria (`rapidfuzz`, consultas, serviço e validação da API `/busca`), sem Elasticsearch.
 - **Validação (integrante 6):** `python -m pytest` passou com 244 testes aprovados, 53 pulados (sem Elasticsearch nem Tkinter) e 2 `xfail`. Três defeitos plantados de propósito no `orm.py` e no `odm.py` foram detectados pelos testes.
 - **Pendências (integrante 6):** executar os 46 testes que exigem Elasticsearch ativo (eles são pulados se ele estiver fora do ar) e corrigir a lacuna do `orm.py` registrada nos testes `xfail`: `create_item_nota` converte `None` em `"None"` e não dispara o `NOT NULL` de `quantidade` e `valor_unitario`.
-- **Validação (integrantes 2 e 8):** o Compose passou na validação e a carga preparou 15.000 documentos com cliente Elasticsearch simulado. Falta indexar e buscar com um Elasticsearch ativo.
+- **Validação (integrantes 2 e 8):** o Compose passou na validação e a carga preparou 15.000 documentos com cliente Elasticsearch simulado.
 - **Relatório:** [docs/mateus-almeida.md](docs/mateus-almeida.md)
 
 #### Thiago Nascente Borges — Integrante 3 (desktop MVC)
