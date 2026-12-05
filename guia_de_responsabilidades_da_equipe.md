@@ -34,7 +34,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 2 — Infraestrutura Docker e Carga Inicial no Elasticsearch
 
 * **Responsável** — Mateus Almeida.
-* **Estado** — **Pronto**. Mateus entregou a infraestrutura, os scripts de inicialização, a configuração compartilhada, o servidor HTTP e a documentação do mapping em `8e46051`. Moisés Ferreira implementou a carga inicial no integrador em `54a0522`. A configuração do Compose passou na validação e a carga preparou 15.000 documentos com um cliente Elasticsearch simulado. A indexação em um Elasticsearch ativo segue por verificar.
+* **Estado** — **Pronto**. Mateus Almeida (que também é o responsável pelos integrantes 6 e 8) entregou a infraestrutura, os scripts de inicialização, a configuração compartilhada, o servidor HTTP e a documentação do mapping em `8e46051`. Moisés Ferreira implementou a carga inicial no integrador em `54a0522`. A configuração do Compose passou na validação e a carga preparou 15.000 documentos com um cliente Elasticsearch simulado. A indexação em um Elasticsearch ativo segue por verificar.
 * **Arquivos:** `infra/`, `src/config.py`, `src/aplicacao/servidor.py` e `src/integracao/integrador.py` (carga inicial SQLite → Elasticsearch)
 * **Responsabilidades:**
   1. **Subir o Elasticsearch:** Configurar e executar o `infra/docker-compose.yml` para disponibilizar o Elasticsearch na rede local (`http://localhost:9200`).
@@ -90,9 +90,9 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ### Integrante 6 — Testes Unitários das Camadas de Persistência
 
-* **Responsável** — A confirmar.
-* **Estado** — **Pendente**. `tests/test_persistencia.py` contém o roteiro e `tests/schema_teste.sql` contém o esquema de teste. Falta implementar os casos automatizados da suíte de CRUD, integridade e validação das duas camadas. Os testes da interface desktop estão registrados na entrega do integrante 3.
-* **Arquivos:** `tests/test_persistencia.py` e `tests/schema_teste.sql`
+* **Responsável** — Mateus Almeida.
+* **Estado** — **Pronto**. Mateus Almeida (também responsável pelos integrantes 2 e 8) implementou em `tests/test_persistencia.py` os casos do roteiro: classes de domínio (`models.py`), CRUD, integridade (`NOT NULL`, chaves estrangeiras, PK composta) e transação tudo-ou-nada do `orm.py`, e validação, mapping, consultas e CRUD do `odm.py` (com cliente simulado e, quando há Elasticsearch ativo, em um índice temporário), além do integrador sobre um SQLite de teste. `tests/test_busca.py` cobre a busca do integrante 8, também de sua autoria. Verificação: `python -m pytest` passou com 244 testes aprovados, 53 pulados (sem Elasticsearch nem Tkinter) e 2 `xfail`. Pendências: executar os 46 testes que exigem Elasticsearch ativo e corrigir em `orm.py` a lacuna registrada nos `xfail` (`quantidade`/`valor_unitario` `None` viram o texto `"None"`). [Relatório de Mateus Almeida](docs/mateus-almeida.md)
+* **Arquivos:** `tests/test_persistencia.py`, `tests/test_busca.py` e `tests/schema_teste.sql`
 * **Responsabilidades:**
   1. Escrever uma suíte de testes unitários automatizados utilizando **`pytest`** para comprovar que `src/persistencia/orm.py` e `src/persistencia/odm.py` respeitam a modelagem e as restrições do banco.
   2. Como os contratos das funções (`create`, `read`, `update`, `delete`) já estão definidos em `orm.py` e `odm.py`, os testes podem ser escritos imediatamente e executados tanto sobre a versão SQL/Query pura quanto após a refatoração ORM/ODM do Integrante 4.
@@ -126,7 +126,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 8 — Interface de Busca do Auditor (`RapidFuzz` + Filtros + Exportação)
 
 * **Responsável** — Mateus Almeida.
-* **Estado** — **Pronto**. Mateus Almeida implementou a página `/busca`, o filtro temporal, o refinamento, o resumo e a exportação JSON em `8e46051`. A execução com um Elasticsearch ativo segue por verificar.
+* **Estado** — **Pronto**. Mateus Almeida (também responsável pelos integrantes 2 e 6) implementou a página `/busca`, o filtro temporal, o refinamento, o resumo e a exportação JSON em `8e46051`. A execução com um Elasticsearch ativo segue por verificar.
 * **Arquivos:** `src/aplicacao/busca_auditoria.py` e `src/aplicacao/busca/`
 * **Objetivo:** Responder às perguntas-chave da auditoria: **"Quem"** (vendedor/comprador), **"Quanto"** (valor total) e **"Quando"** (data da transação).
 * **Responsabilidades:**
