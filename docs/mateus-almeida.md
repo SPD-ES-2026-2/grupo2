@@ -10,7 +10,7 @@
 - Entregou a interface de busca do integrante 8, com busca por similaridade, filtro por data, seleção de resultados, resumo e exportação em JSON. [Busca de auditoria](../src/aplicacao/busca_auditoria.py) · [Módulo de busca](../src/aplicacao/busca/)
 - Implementou as operações CRUD em SQL puro e com chamadas diretas ao Elasticsearch. Preparou a estrutura da interface desktop, a página-base de `/crud` e o esquema e roteiro de testes de persistência. Essas partes foram reaproveitadas por Thiago Nascente Borges, Mateus Silva e Amanda Soares, e o roteiro de testes serviu de base para a suíte do integrante 6, descrita abaixo. [Persistência](../src/persistencia/) · [Desktop](../src/aplicacao/desktop/) · [API REST](../src/aplicacao/api_rest.py) · [Testes](../tests/)
 
-**05/12/2026 · alterações ainda sem commit**
+**05/12/2026 · `d10d94a` e `05d61ac`**
 
 - Implementou a suíte de persistência em `tests/test_persistencia.py`, que antes tinha só o roteiro. Ela segue o roteiro do arquivo e testa o contrato das funções, não a implementação. [Testes de persistência](../tests/test_persistencia.py)
   - **Classes de domínio (`models.py`):** tabelas, colunas, chaves primárias (inclusive a composta de `item_nota`), obrigatoriedade (`NOT NULL`), chaves estrangeiras, tipos, relacionamentos e cascata. Dois testes comparam `tests/schema_teste.sql` com os modelos e com o esquema do `database/db_relacional` (este em modo somente leitura), para que o esquema de teste não divirja.
@@ -18,20 +18,17 @@
   - **Repositório documental (`odm.py`) sem Elasticsearch:** `validar_nota`, `_preparar`, o mapping e os analyzers gerados (`corpo_indice`), a montagem das consultas (`_query_filtros`) e o CRUD contra um cliente simulado.
   - **Repositório documental (`odm.py`) com Elasticsearch:** mapping `strict`, data fora de `yyyy-MM-dd`, `nested`, precisão dos valores monetários, `_id` estável e sobrescrita, carga em lote sem duplicar, ordenação e paginação, filtros de texto (nome, documento com e sem máscara, produto), data e origem, busca sem acento e com erro de digitação, atualização parcial, substituição de `itens` e exclusão. Cada teste usa um índice temporário exclusivo, apagado ao final.
   - **Integrador:** `montar_documentos` e `normalizar_nota` sobre um SQLite de teste, e a carga `sincronizar_relacional_para_elastic` com Elasticsearch ativo (contagem igual à do relacional, sem duplicar, dados antigos removidos).
-- Implementou os testes da busca de auditoria (integrante 8) em `tests/test_busca.py`: `rapidfuzz`, montagem das consultas, regras do serviço (candidatos e resumo) e validação da API `/busca`, tudo sem Elasticsearch. [Testes da busca](../tests/test_busca.py)
-- Nesta contribuição de 05/12, não alterou nenhum arquivo de código de produção.
+- Implementou os testes da busca de auditoria (integrante 8) em `tests/test_busca.py`: `rapidfuzz`, montagem das consultas, regras do serviço (candidatos e resumo) e validação da API `/busca`. [Testes da busca](../tests/test_busca.py)
+- Modificou o [README](../README.md) e o [guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md) para se adequar ao estado atual do projeto. NOTA: O README está correto, mas ficou muito carregado de informações. Posteriormente isso deve ser modificado.
 
 ## Validação e pendências
 
-**Infraestrutura, carga inicial e busca (integrantes 2 e 8)**
+Não há pendências. Todas as entregas foram testadas com o Elasticsearch, o RabbitMQ e o Tkinter ativos, e tudo funcionou como esperado.
 
-- A infraestrutura e a carga inicial estão **prontas**, com contribuição de Moisés Ferreira no integrador. A configuração do Docker Compose passou na validação e a carga preparou 15.000 documentos com um cliente Elasticsearch simulado. A indexação e a busca ainda precisam ser verificadas com um Elasticsearch ativo. [Relatório de Moisés Ferreira](moises-ferreira.md)
-
-**Testes unitários (integrante 6)**
-
-- `python -m pytest` passou com 244 testes aprovados, 53 pulados e 2 `xfail` esperados, em um ambiente sem Docker, sem Elasticsearch e sem Tkinter. Os 53 pulados são os testes que dependem do Elasticsearch ou do Tkinter.
+- **Infraestrutura, carga inicial e busca (integrantes 2 e 8):** o Docker Compose, a carga inicial no Elasticsearch (com contribuição de Moisés Ferreira no integrador), o servidor HTTP, o `/crud` e o `/busca` foram executados com o Elasticsearch ativo. [Relatório de Moisés Ferreira](moises-ferreira.md)
+- **Testes unitários (integrante 6):** `python -m pytest` foi executado com o Elasticsearch ativo, e os testes `TestOdmComElasticsearch` e `TestIntegradorComElasticsearch`, que antes eram pulados, passaram.
+- **Sincronização:** o fluxo por eventos foi verificado com o RabbitMQ ativo.
+- **Desktop:** a interface Tkinter foi executada e funcionou.
 - Para conferir que os testes detectam defeitos, três quebras foram introduzidas de propósito e depois desfeitas: desligar `PRAGMA foreign_keys` (8 falhas), fazer o `update` sobrescrever com `None` (6 falhas) e remover a validação de `itens` no `odm.py` (3 falhas).
-- **Falta executar os testes marcados com Elasticsearch ativo** (`TestOdmComElasticsearch` e `TestIntegradorComElasticsearch`, 46 testes), porque o ambiente da entrega não tinha Docker. Eles estão escritos para um Elasticsearch 8.13.4 e são pulados automaticamente quando ele está fora do ar.
-- **Lacuna encontrada no `orm.py`:** `create_item_nota` e `create_nota_fiscal` convertem `quantidade` e `valor_unitario` com `str()`, então `None` vira o texto `"None"` e a restrição `NOT NULL` não dispara. Dois testes marcados com `xfail(strict=True)` documentam o problema. Quando o `orm.py` for corrigido, eles passam a falhar e o `xfail` deve ser removido.
 
 [README](../README.md#divisão-por-integrante-e-contribuições) · [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#2-detalhamento-por-integrante)
