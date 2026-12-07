@@ -29,6 +29,8 @@ class CandidatosReq(BaseModel):
     data_final: str | None = None
 
 
+# [E2 T8.1] Acrescente `nome: str | None = None` (o front devolve o nome do par "GTIN : nome"). E na rota `/api/documentos` use `s.model_dump(exclude_none=True)` para que o
+# serviço veja `nome` só quando existir. Não torne `nome` obrigatório: quebraria `tests/test_busca.py` e clientes antigos.
 class Selecionado(BaseModel):
     coluna: str
     valor: str

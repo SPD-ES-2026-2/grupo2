@@ -64,6 +64,9 @@ def test_paginacao_conserva_ordem_e_respeita_filtro(desktop):
     assert not segunda.tem_proxima
 
 
+# [E2 T3.3 T3.5 RN08 RN09 RN27 RN28] Sem `valor_total` na nota: `salvar("nota_fiscal", ...)` do REF-A recebe os itens (`salvar_nota`). Este fixture precisa criar também um PRODUTO e passar itens.
+# Testes novos obrigatórios (SEM REF-A): ordem "recentes" em participante/produto (e que a 2ª página continua na ordem); ordem de nota nas 3 opções; filtro por ID de cada aba;
+# ID inválido ("abc", "0", "-1") recusado com mensagem e lista intacta; abrir a aba sem tocar na ordem = mesma ordem de hoje (CA21). Para a janela Tk use o fixture `janela` já existente.
 @pytest.fixture
 def dados_nota(desktop):
     vendedor, = desktop.salvar("participante", {"nome": "Vendedor", "documento": "100"})

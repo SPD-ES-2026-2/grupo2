@@ -7,6 +7,13 @@ const LIMITE_ELASTIC = 10000;               // o Elasticsearch não pagina além
 const $ = (seletor, raiz = document) => raiz.querySelector(seletor);
 const $$ = (seletor, raiz = document) => [...raiz.querySelectorAll(seletor)];
 
+// [E2 T5.2 T5.3 · MAPA DESTE ARQUIVO] REF-A: crud_web/static/crud.js (853 linhas contra 789), crud.html e crud.css. As três peças mudam JUNTAS (cada id do HTML é usado aqui).
+// Resumo do que sai, entra e muda (cada ponto tem um comentário no lugar certo):
+//   SAI     origem (selo, coluna, filtro, indicadores), tipo de pessoa, valor total digitado, "Usar soma", resumo de soma do formulário.
+//   ENTRA   modo "informar ids" x "tudo do zero" (botão `btn-nova-zero`), campos de id de vendedor/comprador/produto com o nome ao lado, aviso de "já existe",
+//           bloqueio de escrita fora do estado `ativa`, aviso "sincronizando", vigia do estado da integração.
+//   MUDA    formulário de alteração lido de `/api/notas/{id}/edicao` (SQLite), erros 422 levados ao campo pelo `loc`.
+// Campos novos no `estado` (REF-A): `modoZero: false`, `escrita: false`. `idEmEdicao` passa a guardar o `id_nota` NUMÉRICO e `notaOriginal` deixa de existir.
 const estado = {
   offset: 0,
   limite: 20,
@@ -27,6 +34,7 @@ const decimalMoeda = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, 
 const formatarMoeda = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? "—" : moeda.format(Number(v)));
 const formatarData = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
 const arred2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+// [E2 T5.2 RN20] REMOVER (`tipo_pessoa` não existe mais no documento nem no formulário).
 const tiposPessoa = { PF: "Pessoa física", PJ: "Pessoa jurídica" };
 
 function el(tag, props = {}, ...filhos) {
@@ -52,6 +60,7 @@ function icone(nome) {
   return svg;
 }
 
+// [E2 T5.2 RN17 RN20] REMOVER a função e todos os usos (`linhaNota`, `renderizarDetalhe`, `abrirFormulario`). Sem origem, toda nota nasce no SQLite. As classes `.selo-relacional/-elastico/-neutro` do CSS ficam sem uso.
 function seloOrigem(origem) {
   if (origem === "relacional") return el("span", { class: "selo selo-relacional", text: "Relacional" });
   if (origem === "elastico") return el("span", { class: "selo selo-elastico", text: "Elasticsearch" });
@@ -119,6 +128,9 @@ function notificar(tipo, titulo, mensagem = "") {
 }
 
 // ================================================================ indicadores
+// [E2 T5.2 RN14 RN16] Os indicadores "Origem relacional" e "Criadas no Elasticsearch" saem. Entram "Integração" (estado) e "Pendentes de sincronização", lidos de `GET /integracao/api/estado`
+// (`{estado, componentes, pendencias, falhas}`), com `aplicarIntegracao(s)`: `estado.escrita = s.estado === "ativa"`, `document.body.dataset.escrita`, aviso `#aviso-integracao`.
+// Acrescente `vigiarIntegracao()` (setTimeout de 4 s) e chame-a no fim do arquivo. Elementos com classe `escrita` ficam desabilitados por CSS quando `body[data-escrita="0"]`.
 async function carregarIndicadores() {
   const ids = ["#ind-total", "#ind-relacional", "#ind-elastico"];
   ids.forEach((id) => $(id).classList.add("carregando-texto"));
@@ -150,6 +162,8 @@ function atualizarIndicadorPagina() {
 }
 
 // ================================================================ READ (lista)
+// [E2 T5.2] Remover `origem: $("#f-origem").value`, o `change` do `#f-origem` (final do arquivo) e o texto "ou a origem selecionada" da mensagem de lista vazia.
+// A listagem continua vindo do Elasticsearch (GET /crud/api/notas) e o filtro de texto passa a achar também o id da nota (T5.3, ver odm._query_filtros).
 function lerFiltros() {
   return {
     texto: $("#f-texto").value.trim(),
@@ -231,6 +245,8 @@ function renderizarLista() {
   corpo.replaceChildren(...estado.notas.map(linhaNota));
 }
 
+// [E2 T5.2 RN14] Remova a célula de origem (a tabela passa de 8 para 7 colunas: ajuste `colSpan: 8` em 2 lugares e o array `larguras` do esqueleto). Os botões Editar/Excluir ganham a classe `escrita`
+// e, no REF-A, um terceiro botão "Alterar tudo do zero" (`editarNota(id, true)`). `editarNota` e `pedirExclusao` começam com `if (!exigirEscrita()) return;`.
 function linhaNota(n) {
   const v = n.vendedor || {};
   const c = n.comprador || {};
@@ -371,6 +387,8 @@ async function verNota(id) {
   }
 }
 
+// [E2 T5.2 RN20] Remover o chip "Origem" e a linha "Tipo:" do participante; trocar "Código no relacional" por "Id do participante". O detalhe vem do Elasticsearch (pode estar alguns segundos atrasado).
+// No rodapé do modal entra `btn-detalhe-editar-zero` (REF-A crud.html linha 319).
 function renderizarDetalhe(n) {
   $("#titulo-detalhe").textContent = `Nota fiscal ${n._id}`;
   $("#subtitulo-detalhe").textContent = `Emitida em ${formatarData(n.data_emissao)}`;
@@ -419,6 +437,10 @@ $("#btn-detalhe-editar").addEventListener("click", () => {
 // ================================================================ formulário (CREATE / UPDATE)
 let contadorItens = 0;
 
+// [E2 T5.2 RN02 RN03 RN08 RN09 · REF-A crud.js linhas 422 a 580] Cada linha de item passa a ter: Id do produto (+ nome ao lado, via GET /crud/api/produtos/{id}), Quantidade, Valor unitário
+// e, SÓ no modo "do zero", Nome/GTIN/Unidade (que ficam desabilitados e limpos enquanto houver id; aviso de GTIN parecido com botão "Usar este id").
+// NENHUM campo de total aparece (nem por item nem da nota): some `totalDaLinha`, `atualizarResumo`, `atualizarItens` e o botão `#btn-somar` junto com `#n-valor`, `#aviso-total`, `#r-soma`.
+// Quantidade e valor unitário em `<input type="number" step="any">` (não `0.01`: 10,555 é válido). A classe das linhas muda de `.item` para `.linha-item` em TODO o arquivo.
 function campoItem(classe, rotulo, input, idErro) {
   return el("div", { class: `campo ${classe}` },
     el("label", { for: input.id, text: rotulo }), input, el("p", { class: "erro-campo", id: idErro }));
@@ -495,6 +517,8 @@ function atualizarResumo() {
   return soma;
 }
 
+// [E2 T5.2 RN02] Nova assinatura `abrirFormulario(nota = null, zero = false)`. `nota` vem do `/edicao` (SQLite) com `vendedor.id_participante`/`comprador.id_participante` e itens com `id_produto`.
+// No modo padrão só ids (os campos de nome/documento ficam ocultos: `form.classList.toggle("modo-zero", zero)`); no modo zero, id OU dados. Ao abrir, chame `sincronizarPessoa` para mostrar o nome do id já preenchido.
 function abrirFormulario(nota = null) {
   estado.idEmEdicao = nota ? nota._id : null;
   estado.notaOriginal = nota;
@@ -531,6 +555,7 @@ function abrirFormulario(nota = null) {
   $("#n-data").focus();
 }
 
+// [E2 T5.2 RN14] Trocar a URL para `${API}/${encodeURIComponent(id)}/edicao`. Ler do Elasticsearch aqui faria o usuário editar uma versão que pode estar atrasada em relação ao SQLite.
 async function editarNota(id) {
   try {
     abrirFormulario(await chamarApi(`${API}/${encodeURIComponent(id)}`));
@@ -565,6 +590,8 @@ function limparErros() {
 }
 
 // Mesmas regras do modelo pydantic da API, para o usuário ver o erro antes de enviar.
+// [E2 T5.2 CA01 CA02 CA07] Regras do cliente (o servidor repete todas): data; vendedor e comprador (id válido > 0, OU, no modo zero, nome + documento); pelo menos 1 item; por item id_produto (ou, no modo zero,
+// nome + unidade), quantidade > 0 e valor unitário >= 0. NÃO valide total. Se não houver item, `erros.push(null)` e a mensagem "A nota precisa de pelo menos um item." (não há campo para focar).
 function validarFormulario() {
   limparErros();
   const erros = [];
@@ -606,6 +633,9 @@ function mostrarAlertaForm(texto) {
 }
 
 // Erros 422 do pydantic trazem "loc" (ex.: ["body","itens",0,"quantidade"]): leva cada erro ao campo.
+// [E2 T5.2 CA02] `camposNota` perde `valor_total`; `camposPessoa` perde `tipo_pessoa`. `campoDoErro(loc)` passa a tratar: `loc[0]` = "vendedor"/"comprador" (campo `id` se `loc[1]` não for nome/documento),
+// `loc[0] === "itens"` com `loc[1]` = posição da linha e o último elemento do `loc` = nome do campo (`id_produto` quando for "produto"/"itens"). Mapa de mensagens: acrescente `too_short` (sem item),
+// `int_parsing`, e `extra_forbidden` = "os totais são calculados pelo sistema"; apague `float_*` e `literal_error`.
 const camposNota = { data_emissao: "#n-data", valor_total: "#n-valor" };
 const camposPessoa = { nome: "nome", documento: "documento", tipo_pessoa: "tipo" };
 
@@ -656,6 +686,8 @@ function mostrarErrosServidor(erro) {
 const valorOuNulo = (v) => (v === "" ? null : v);
 const numeroOuNulo = (v) => (v === "" ? null : Number(v));
 
+// [E2 T5.2 RN02 RN09] Troque por `lerPessoa(prefixo)`: com id preenchido envia SÓ `{id_participante: Number(id)}`; senão `{nome, documento}`. O item envia `{id_produto: Number, quantidade, valor_unitario}` (texto)
+// ou `{produto: {nome_produto, gtin|null, unidade}, quantidade, valor_unitario}`. O corpo NÃO leva `valor_total`, `tipo_pessoa` nem `origem`: a API recusa campos extras (422).
 function lerParticipante(prefixo, papel) {
   const original = (estado.notaOriginal && estado.notaOriginal[papel]) || {};
   return {
@@ -688,6 +720,9 @@ function lerFormulario() {
   };
 }
 
+// [E2 T5.2 RN14 RN15] Depois do 201/200: `notificar` e `acompanharSincronizacao(resposta.id_nota)`, que faz polling de `GET /crud/api/notas/{id}/situacao` a cada ~1,5 s (máx. 40 vezes), mostra
+// "Sincronizando…" em `#sync-status` e, ao ver `sincronizada`, recarrega lista e indicadores; em `falha` avisa para ver /integracao. A nota aparece na lista (que vem do Elasticsearch)
+// só depois da sincronização: NÃO insira a linha na tabela por conta própria. `if (!exigirEscrita() || !validarFormulario()) return;`. O mesmo polling vale para a exclusão.
 async function salvar(evento) {
   evento.preventDefault();
   if (!validarFormulario()) return;

@@ -18,9 +18,15 @@ from src import config
 from src.aplicacao.servidor import app
 from src.persistencia import odm
 
+# [E2 T5.4 · REF-A tests/test_api_rest.py] Estes testes dependem de um Elasticsearch REAL (sem ele os 4 testes de integração desta suíte são PULADOS; os outros 44 pulados estão em test_persistencia.py e também pedem Elasticsearch real; 3 em test_desktop_mvc.py pedem tela). Com o /crud escrevendo no SQLite,
+# o REF-A reescreve o arquivo para rodar SEM Elasticsearch: SQLite temporário (monkeypatch de `orm.DB_PATH` e `config.DB_RELACIONAL_PATH`), `odm` simulado, e `controle.situacao`
+# simulada para `ativa`/`desativada`. Casos obrigatórios: valor_total enviado = 422; nota sem item = 422; id inexistente = 422 com `loc`; fora do estado `ativa` = 503 em POST/PUT/DELETE;
+# os ids saem do SQLite (resposta traz `id_nota`); `/edicao` lê do SQLite; `/parecidos` declarado antes de `/{id}`.
 URL = "/crud/api/notas"
 
 
+# [E2 T5.4] Este payload (com `valor_total`, `tipo_pessoa`, nome/documento do produto no item) vira recusa por `extra="forbid"`: reescreva com `{"vendedor": {"id_participante": N}, ...,
+# "itens": [{"id_produto": N, "quantidade": "2", "valor_unitario": "12.50"}]}` e um segundo exemplo no modo "do zero".
 def _nota(**alteracoes) -> dict:
     nota = {
         "data_emissao": "2024-03-15",

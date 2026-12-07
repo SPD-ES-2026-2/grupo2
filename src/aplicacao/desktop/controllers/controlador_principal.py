@@ -58,6 +58,11 @@ class Campo:
             raise ErroDesktop(f"{self.rotulo} — {erro}.") from erro
 
 
+# [E2 T3.1 T3.2 T3.3 T4.4 RN27 RN28 · MAPA DESTE ARQUIVO] REF-A tem: `leitura` (colunas só exibidas: totais calculados), `CAMPOS_ITEM_DA_NOTA`, `ler_itens`, `salvar_nota`, `itens_da_nota`.
+# SEM REF-A (RN27/RN28): campo `ordens` em Cadastro, filtro de ID em quatro abas e o parâmetro `ordem` de `listar`.
+# Campos novos de `Cadastro` (todos com padrão, para não quebrar os que já existem):
+#     leitura: tuple[Campo, ...] = ()
+#     ordens: tuple[tuple[str, str], ...] = ()      # (valor_para_o_ORM, rótulo_na_tela); a 1ª é a padrão. Vazio = aba sem ordenação (Itens de nota).
 @dataclass(frozen=True)
 class Cadastro:
     titulo: str
@@ -67,6 +72,13 @@ class Cadastro:
 
 
 CADASTROS = {
+    # [E2 T4.4 RN27 RN28 CA20 CA21 CA22 · SEM REF-A] Para CADA aba, acrescente:
+    #   * um filtro "ID" (`Campo("id_participante", "ID", _id, opcional=True)` ao lado do filtro `busca`; em produto `id_produto`; em nota `id_nota` ao lado das duas datas;
+    #     em itens de nota `id_produto` ao lado de `id_nota`). O `nome` do Campo é o NOME DO PARÂMETRO do ORM: `listar` repassa `**parametros`.
+    #   * `ordens`: participante e produto = (("padrao","ID crescente"),("recentes","Mais recentes primeiro")); nota = (("padrao","Data crescente"),("data_recente","Data mais recente"),("id_recente","ID mais recente"));
+    #     item_nota = () (sem ordenação).
+    #   `_id` já recusa "abc", "0", "-3" e acima de 2**63-1 com a mensagem "informe um ID inteiro positivo válido": o `listar` devolve `ErroDesktop` e a janela o mostra
+    #   sem trocar a lista (CA22). Não reimplemente essa validação na janela.
     "participante": Cadastro(
         "Participantes",
         (Campo("nome", "Nome"), Campo("documento", "Documento")),
@@ -74,12 +86,16 @@ CADASTROS = {
     ),
     "produto": Cadastro(
         "Produtos",
+        # [E2 T3.1 RN07] Tirar `opcional=True`: nome e unidade do produto passam a ser obrigatórios, só o GTIN é opcional. Mantenha a regra igual no ORM (`create_produto`).
         (Campo("nome_produto", "Nome do produto", opcional=True),
          Campo("gtin", "GTIN", opcional=True), Campo("unidade", "Unidade")),
         (Campo("busca", "Nome ou GTIN", opcional=True),),
     ),
     "nota_fiscal": Cadastro(
         "Notas fiscais",
+        # [E2 T3.1 RN08 RN09] A nota NÃO tem mais "Valor total" para digitar: REF-A deixa só data, vendedor e comprador em `campos` e põe o total em `leitura=(Campo("valor_total",
+        # "Valor total (calculado)", _numero),)`. O mesmo para o `valor_total` do item (`CADASTROS["item_nota"]`). A janela mostra as colunas de `leitura` na tabela, mas o editor não.
+        # ARMADILHA: a coluna `valor_total` precisa continuar na tabela: `janela_principal.AbaCadastro` monta as colunas com `(*campos, *leitura)`.
         (Campo("data_emissao", "Emissão (AAAA-MM-DD)", _data), Campo("valor_total", "Valor total", _numero),
          Campo("id_vendedor", "ID do vendedor", _id), Campo("id_comprador", "ID do comprador", _id)),
         (Campo("data_inicial", "Data inicial (AAAA-MM-DD)", _data, opcional=True),
@@ -110,6 +126,10 @@ class ControladorPrincipal:
     def campos_chave(self, entidade: str) -> tuple[str, ...]:
         return REPOSITORIOS[entidade].chave
 
+    # [E2 T4.4 RN27] Nova assinatura: `listar(self, entidade, pagina=0, filtros=None, ordem=None)`. `ordem=None` = a 1ª de `cadastro.ordens` (a padrão; CA21: a aba abre como hoje).
+    # Valide: se `ordem` não está entre os valores de `cadastro.ordens`, ErroDesktop. Repasse `ordem=<valor>` ao ORM SOMENTE se a aba tem `ordens` (item_nota não tem; o ORM
+    # de itens não recebe `ordem`). A ordem vale ANTES da paginação: não ordene `registros` em Python, é o ORM que ordena e só depois aplica limit/offset.
+    # A janela guarda a ordem escolhida e a repassa a cada troca de página e a cada filtro: página 2 deve continuar na ordem escolhida (RN27).
     def listar(self, entidade: str, pagina: int = 0, filtros: dict | None = None) -> Pagina:
         cadastro = CADASTROS[entidade]
         filtros = filtros or {}

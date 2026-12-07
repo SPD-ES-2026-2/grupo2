@@ -1,3 +1,8 @@
+<!-- [E2 T2.3 · ATUALIZAR ESTE ARQUIVO NO FIM DA ENTREGA] Seções que ficam desatualizadas e o que fazer (REF-A tem o README parcialmente atualizado; confira o texto de lá):
+       "3. Carga inicial" e "5. Sincronização contínua": deixam de ser passos manuais; o servidor cria a cópia local, a carga em massa e a integração. Remover `‑‑popular`, `‑‑instalar`, `‑‑sentido`, `‑‑normalizar`.
+       "Integração entre os bancos": reescrever (SQLite é a única origem; sem normalização; estados; /integracao; `‑‑forcar`; carga em massa).
+       "Mapping do Elasticsearch": remover `origem` e `tipo_pessoa`.  "Estrutura do repositório": sai `normalizador.py`; entram `controle.py`, `api_integracao.py`, `integracao_web/`.
+       Tabela "Divisão por integrante": atualizar estado e pendências junto com o guia, na MESMA alteração (regra do AGENTS.md). -->
 # Auditoria de Notas Fiscais — Software para Persistência de Dados
 
 Sistema híbrido de persistência (**SQLite + Elasticsearch**) para auditoria e busca por similaridade em notas fiscais com dados não padronizados. Os dois bancos são mantidos em sincronia por um middleware orientado a eventos (**Outbox → RabbitMQ → Elasticsearch**).
@@ -85,6 +90,7 @@ curl http://localhost:9200
 
 > **Alternativa com script.** `infra/iniciar.sh` (Linux/macOS) sobe o Elasticsearch e o RabbitMQ. O `infra/iniciar.bat` (Windows) sobe o Elasticsearch. A opção `--popular` carrega o Elasticsearch a partir do SQLite já inicializado. Use os comandos `docker compose` acima para selecionar os mesmos serviços em qualquer sistema.
 
+<!-- [E2 T2.1 T2.3] Reescrever: não há passo manual. `python -m src.aplicacao.servidor` cria `database/db_relacional` (se faltar), sobe a integração e, com o índice novo, executa a CARGA EM MASSA. Informe o tempo medido (T6.3). -->
 ### 3. Carga inicial: SQLite → Elasticsearch
 
 ```bash
@@ -108,6 +114,7 @@ python -m src.aplicacao.servidor
 
 O servidor escuta em `0.0.0.0:8000`, com recarga automática. Para acessar de outra máquina da rede, use `http://<ip-da-máquina>:8000`.
 
+<!-- [E2 T2.3] Deixa de ser opcional: o servidor inicia publicador e consumidor. Os comandos `python -m src.integracao.publicador` e `consumidor` só servem para depuração isolada. -->
 ### 5. (Opcional) Sincronização contínua por eventos
 
 Exige o RabbitMQ (opção B do passo 2). Abra **um terminal para cada processo**:
@@ -323,6 +330,7 @@ O Git guarda o esquema e os registros de demonstração em `database/carga_inici
 
 Para reproduzir o processo original de geração de dados sintéticos, `database/scripts/popular_banco.py` ainda requer `resultado_distintos_limpo.json`, com a chave `valores_distintos`. Esse insumo está ausente do Git. O caminho de restauração a partir do SQL já contém os dados prontos e pode ser usado em qualquer cópia do projeto.
 
+<!-- [E2 T4.3 T2.3 RN20] Retirar `origem` (nota) e `tipo_pessoa` (participante) das tabelas e do exemplo de documento. -->
 ## Mapping do Elasticsearch (índice `notas_fiscais_auditoria`)
 
 Definido em `src/persistencia/odm.py` (`NotaFiscalDoc`, `ParticipanteDoc`, `ItemNotaDoc`). Um documento por nota fiscal, com `"dynamic": "strict"`.
@@ -348,6 +356,7 @@ itens          nested  { id_produto: keyword,
 - **Normalizer** `digitos_norm` (só dígitos): por isso "CNPJ: 21.667.453/0001-46" e "21667453000146" casam entre si.
 - `vendedor` e `comprador` são `Object` (não `Nested`); valores monetários são `Double`; o nome original fica em `nome.keyword`.
 
+<!-- [E2 T2.3 RN17 RN19] Todo o texto desta seção descreve o desenho anterior (sentido inverso, `origem`, normalização, `bootstrap`). Reescreva a partir da especificação da entrega 2. -->
 ## Integração entre os bancos
 
 ```

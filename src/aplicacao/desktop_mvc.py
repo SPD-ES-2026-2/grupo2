@@ -11,6 +11,9 @@ def montar_aplicacao(raiz: tk.Tk) -> JanelaPrincipal:
     return JanelaPrincipal(raiz, ControladorPrincipal())
 
 
+# [E2 T1.1 CA15] Antes de `config.exigir_banco_relacional()`, chame `garantir_banco()` (a criar em database/scripts/inicializar_banco.py): o desktop também cria a cópia local na
+# primeira execução, senão só o servidor a cria e o desktop acusa "banco não encontrado". O REF-A tira a chamada a `exigir_banco_relacional` daqui porque o ORM já cria o banco; neste
+# repositório NÃO tire: o ORM continua estrito.
 def main() -> None:
     try:
         config.exigir_banco_relacional()

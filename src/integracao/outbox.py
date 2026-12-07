@@ -16,6 +16,12 @@ import argparse
 import sqlite3
 from collections import OrderedDict
 
+# [E2 T7.2 T7.3 T7.6 T7.7 · MAPA DESTE ARQUIVO] REF-A: src/integracao/outbox.py (230 linhas contra 175). O que muda:
+#   * tabela ganha `aplicado_em` (o consumidor gravou no Elasticsearch), `falhou_em` e `erro` (foi para a DLQ);
+#   * a VERSÃO do evento é o `id` da linha (nunca `criado_em_ms`); `agrupar_por_nota` passa a devolver `versao`;
+#   * funções novas: marcar_aplicados, marcar_falha, reabrir, contar_pendentes, listar_falhas, situacao_da_nota;
+#   * a instalação passa a ser AUTOMÁTICA (chamada por controle.preparar_banco em todo start) e idempotente;
+#   * SEM REF-A: marcar_aplicados_ate(conn, v0) para a carga em massa (RN25).
 from src import config
 
 _MS = ("(CAST(strftime('%s','now') AS INTEGER) * 1000 "
@@ -32,6 +38,11 @@ def _inserir_para_varias(tipo: str, select_ids: str) -> str:
             f"SELECT lower(hex(randomblob(16))), '{tipo}', id_nota, {_MS} FROM ({select_ids});")
 
 
+# [E2 T7.2] No CREATE TABLE abaixo, acrescente `aplicado_em TEXT, falhou_em TEXT, erro TEXT` (ordem do REF-A). Mantenha `criado_em_ms`
+# (informativo, usado só em `occurred_at`). Mantenha os 9 triggers como estão. ARMADILHA: bases criadas pela versão anterior
+# já têm a tabela SEM essas colunas e `CREATE TABLE IF NOT EXISTS` não as acrescenta: faça `ALTER TABLE ... ADD COLUMN` quando
+# `PRAGMA table_info(outbox_evento)` não listar a coluna (REF-A: `instalar`). Índice extra do REF-A, parcial, acelera as consultas
+# de pendências: `CREATE INDEX IF NOT EXISTS ix_outbox_abertos ON outbox_evento (aggregate_id) WHERE aplicado_em IS NULL`.
 DDL = [
     """CREATE TABLE IF NOT EXISTS outbox_evento (
          id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -68,6 +79,16 @@ DDL = [
 ]
 
 
+# [E2 T7.2 T1.2] (1) Continue usando `config.exigir_banco_relacional` (REF-A usa `sqlite3.connect` direto, que CRIA um arquivo vazio
+# se o caminho não existe; aqui isso é proibido, ver tests/test_inicializacao_banco.py). (2) Acrescente `timeout=30` ao connect.
+# (3) Quem chama: `controle.preparar_banco`, no start do servidor, do publicador e do consumidor. O comando `--instalar` do `__main__`
+# deixa de ser necessário (T2.3: tire do README).
+# (4) SEM REF-A, RECOMENDADO: reservar o id 1 do outbox. Depois de criar a tabela, execute (idempotente):
+#     INSERT INTO sqlite_sequence(name, seq) SELECT 'outbox_evento', 1
+#     WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'outbox_evento');
+# Motivo: numa base nova o outbox está vazio, V0 = 0, e a carga grava com versão mínima 1. Sem a reserva, o PRIMEIRO evento real teria
+# versão 1 == versão da carga e o Elasticsearch o rejeitaria (conflito), perdendo a primeira alteração. Com a reserva, o primeiro
+# evento é o id 2. Testado no SQLite 3.45: o próximo `INSERT` recebe id 2.
 def instalar(db_path=None) -> None:
     conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
     try:
@@ -78,6 +99,7 @@ def instalar(db_path=None) -> None:
         conn.close()
 
 
+# [E2 T1.2] `timeout=30` também aqui (publicador, consumidor e API leem/gravam o outbox ao mesmo tempo que o desktop escreve).
 def conectar(db_path=None) -> sqlite3.Connection:
     conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
     conn.row_factory = sqlite3.Row
@@ -88,12 +110,16 @@ def conectar(db_path=None) -> sqlite3.Connection:
 # ---------------------------------------------------------------------------
 # Leitura / agrupamento
 # ---------------------------------------------------------------------------
+# [E2 T7.2 T7.6] Pendente passa a ser `publicado_em IS NULL AND aplicado_em IS NULL AND falhou_em IS NULL`. Sem o filtro de
+# `falhou_em`, uma nota que caiu na DLQ seria republicada em loop (RN18: a DLQ não bloqueia, mas só é reenviada na reativação ou pelo botão).
 def buscar_pendentes(conn, limite: int = 500) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT * FROM outbox_evento WHERE publicado_em IS NULL ORDER BY id LIMIT ?", (limite,)
     ).fetchall()
 
 
+# [E2 T7.2 RN23] Acrescente ao dicionário de cada grupo `"versao": ultima["id"]` (o id da ÚLTIMA linha do grupo). É essa a versão do evento.
+# `publicador.montar_evento` deve usar `grupo["versao"]` em vez de `grupo["criado_em_ms"]`. Mantenha `ids` (todas as linhas cobertas).
 def agrupar_por_nota(linhas) -> list[dict]:
     """Junta as linhas pendentes da MESMA nota em um único evento (nota criada com 3 itens gera 4
     linhas, mas só 1 evento `nota.criada`). Regras:
@@ -119,6 +145,19 @@ def agrupar_por_nota(linhas) -> list[dict]:
     return resultado
 
 
+# [E2 T7.3 T7.6 · FUNÇÕES NOVAS, copie do REF-A, linhas 144 a 200] Logo depois desta função entram:
+#   marcar_aplicados(conn, id_nota, versao)   UPDATE ... SET aplicado_em=agora, falhou_em=NULL, erro=NULL
+#                                             WHERE aggregate_id=? AND id<=? AND aplicado_em IS NULL
+#   marcar_falha(conn, id_nota, versao, erro) mesmo filtro, grava falhou_em e erro[:500]
+#   reabrir(conn, apenas_falhas=False)        publicado_em=NULL e limpa falha onde aplicado_em IS NULL (reenvio / reativação)
+#   contar_pendentes(conn)                    COUNT(DISTINCT aggregate_id) sem aplicado e sem falha (notas, não linhas)
+#   listar_falhas(conn, limite=100)           uma linha por nota com a última falha (alimenta /integracao)
+#   situacao_da_nota(conn, id_nota)           'sincronizada' | 'pendente' | 'falha' (T7.7: aviso "sincronizando" do /crud)
+# ARMADILHA: `marcar_aplicados` fecha as linhas anteriores da MESMA nota (`id <= versao`). Um evento antigo atrasado não pode
+# reabrir nada. `contar_pendentes` conta NOTAS: o `consistente` só vira 1 quando chega a 0.
+# SEM REF-A, a ser criada por quem fizer a carga em massa (RN25):
+#   marcar_aplicados_ate(conn, v0)   UM único UPDATE: SET aplicado_em=agora, falhou_em=NULL, erro=NULL WHERE id <= v0 AND aplicado_em IS NULL
+# Não filtre por `aggregate_id` e não faça um UPDATE por nota: são dezenas de milhares de linhas.
 def marcar_publicados(conn, ids: list[int]) -> None:
     if not ids:
         return
@@ -127,6 +166,9 @@ def marcar_publicados(conn, ids: list[int]) -> None:
         conn.execute(f"UPDATE outbox_evento SET publicado_em = datetime('now') WHERE id IN ({marcas})", ids)
 
 
+# [E2 T7.4 T7.11] Hoje abre a própria transação (`with conn`) e insere UM evento. O REF-A troca por `registrar_eventos(conn, tipo, ids_nota)`
+# (`executemany`, SEM commit próprio: a transação é de quem chama). Isso permite gravar as 33.699 correções do `reconciliar` numa transação só,
+# e permite à carga em massa registrar as notas que falharam (RN25) de uma vez. Os ids novos são > V0 (AUTOINCREMENT).
 def registrar_evento(conn, tipo: str, id_nota: int) -> None:
     """Enfileira manualmente um evento (usado pela reconciliação para corrigir divergências)."""
     with conn:
@@ -138,6 +180,11 @@ def registrar_evento(conn, tipo: str, id_nota: int) -> None:
 # ---------------------------------------------------------------------------
 # Snapshot de UMA nota (mesmo formato de integrador.montar_documentos)
 # ---------------------------------------------------------------------------
+# [E2 T7.1 T7.9 RN24] Este é o FORMATO OFICIAL do documento (o da fila). Dois ajustes: REMOVER a chave "origem" do dicionário retornado.
+# A carga em massa (T7.9) deve montar o MESMO dicionário (mesmas chaves, mesmos tipos, itens ordenados por id_produto). ARMADILHA:
+# `integrador.reconciliar` compara o documento do Elasticsearch com o do SQLite por assinatura JSON; se o gerador em lotes e esta função
+# divergirem em UMA chave, TODAS as notas aparecem como "divergentes" e viram eventos. Ideal: uma função pura
+# `documento_de_linhas(nota, vendedor, comprador, itens)` usada pelas duas, e um teste que compara as duas para algumas notas.
 def montar_documento_nota(conn, id_nota: int) -> dict | None:
     nota = conn.execute(
         "SELECT id_nota, data_emissao, valor_total, id_vendedor, id_comprador "

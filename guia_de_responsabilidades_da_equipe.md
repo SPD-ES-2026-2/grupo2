@@ -20,6 +20,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ## 2. Detalhamento por Integrante
 
+<!-- [E2 T1.1 T1.2 T2.3] Acrescente: criação automática da cópia local, WAL, espera de 30 s por bloqueio; a base versionada continua `database/carga_inicial.sql.gz`. -->
 ### Integrante 1 — Banco de Dados Relacional
 
 * **Responsável** — Deivison Oliveira da Silva.
@@ -108,6 +109,8 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ---
 
+<!-- [E2 T2.3] O título e o escopo mudam: "Middleware Integrador e Integração Contínua" (REF-A, guia linhas 111 a 123): sem saneamento/normalização, SQLite como única origem, estados, /integracao, ‑‑forcar,
+     conferência na reativação e carga em massa. Atualize o ESTADO só depois de executar as verificações (AGENTS.md, itens 3 e 4) e registre o commit que o sustenta. -->
 ### Integrante 7 — Middleware Integrador e Saneamento de Dados
 
 * **Responsável** — Moisés Ferreira.

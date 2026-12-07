@@ -53,6 +53,10 @@ class _Indices:
         pass
 
 
+# [E2 T7.8 · SEM REF-A para a carga] O FakeES do REF-A (tests/test_integracao.py, linhas 40 a 120) acrescenta `_Indices.get_mapping/put_mapping(meta=...)`, `FakeES.options()` e `ping()`
+# (usados por `preparar_indice`/`controle`). Para testar a CARGA EM MASSA ele ainda precisa de: `indices.get_settings/put_settings` (guardar e devolver `refresh_interval` e
+# `number_of_replicas`, para provar que são restaurados), e um substituto de `helpers.parallel_bulk` (faça `monkeypatch.setattr(helpers, "parallel_bulk", fake)`): para cada ação, respeita
+# `_version`/`_version_type="external"` como o `index()` já faz, devolve `(True, {...})` ou `(False, {"index": {"_id": ..., "status": 409|400}})`. Mantenha o campo de falha configurável para o teste do CA19.
 class FakeES:
     """Mínimo do cliente Elasticsearch, com versionamento externo e 'fora do ar'."""
 
@@ -136,6 +140,8 @@ def sql(db, comando, params=()):
     return cur.lastrowid
 
 
+# [E2 T7.8 RN08] Esta função insere `valor_total` na mão (SQL cru) e vale como atalho de teste: o SQL cru NÃO passa pelo ORM, então não há cálculo de total aqui. Para os testes novos
+# da integração isso basta; para testar a regra do total use `orm.create_nota_fiscal` (REF-A: `criar_nota` usa o ORM).
 def criar_nota(db, valor=500.0):
     id_nota = sql(db, "INSERT INTO nota_fiscal (data_emissao, valor_total, id_vendedor, id_comprador) "
                       "VALUES ('2026-12-03', ?, 1, 2)", (valor,))
@@ -171,6 +177,8 @@ def contar(db, tabela):
 # ---------------------------------------------------------------------------
 # Normalização ("Documento com dados sujos -> normalização correta")
 # ---------------------------------------------------------------------------
+# [E2 T7.1 T7.8 RN19] REMOVER os três testes do normalizador (`test_documento_cnpj_cpf_e_zeros`, `test_gtin_texto_numero_data`, `test_normalizar_nota_liga_desliga_e_nao_altera_entrada`) e o import de `normalizador`.
+# No lugar entra um teste de CA12: nota com CNPJ mascarado e nome com acento chega ao FakeES IGUAL ao SQLite.
 def test_documento_cnpj_cpf_e_zeros():
     assert limpar_documento("CNPJ: 12.345.678/0001-90") == ("12345678000190", "PJ")
     assert limpar_documento("123.456.789-09") == ("12345678909", "PF")
@@ -204,6 +212,8 @@ def test_normalizar_nota_liga_desliga_e_nao_altera_entrada():
 # ---------------------------------------------------------------------------
 # Outbox
 # ---------------------------------------------------------------------------
+# [E2 T7.8] Mantém-se. Acrescente (REF-A, `test_triggers_registram_a_escrita_e_o_evento_agrupa_por_nota` e `test_alterar_participante_atualiza_todas_as_notas_dele`): a VERSÃO é o id do
+# outbox e cresce; corrigir o nome de um participante gera evento para TODAS as notas dele (CA09).
 def test_outbox_registra_crud_e_rollback(db):
     id_nota = criar_nota(db)
     conn = outbox.conectar(db)
@@ -342,6 +352,8 @@ def test_erro_permanente_vai_direto_para_dlq_sem_retentar(db, es):
 # ---------------------------------------------------------------------------
 # Elastic -> relacional
 # ---------------------------------------------------------------------------
+# [E2 T7.1 T7.8 RN17] DAQUI até `test_erro_no_sqlite_faz_rollback_total` (inclusive) são os testes de ELASTIC -> RELACIONAL (`test_nota_criada_no_elastic...`, `test_sincronizar_duas_vezes...`,
+# `test_chave_natural...`, `test_erro_no_sqlite...`): REMOVER. Em seu lugar: `test_o_elastic_nunca_prevalece_sobre_o_sqlite` (REF-A, linha 509).
 def test_nota_criada_no_elastic_e_importada_para_o_sqlite(db, es):
     es.docs["abc123"] = (1, doc_elastico())
     rel = integrador.sincronizar_elastic_para_relacional(db, es)
@@ -400,6 +412,9 @@ def test_erro_no_sqlite_faz_rollback_total(db, es):
 # ---------------------------------------------------------------------------
 # Bootstrap x contínuo, reconciliação
 # ---------------------------------------------------------------------------
+# [E2 T7.5 T7.11 T7.8 RN21] REMOVER/SUBSTITUIR: o bootstrap com `forcar` que PRESERVA notas do Elasticsearch deixa de existir (o SQLite sempre prevalece). Entram os testes de
+# `--forcar` do REF-A (`test_forcar_apaga_o_elastic_e_recarrega_do_sqlite`, `test_forcar_preserva_o_sqlite`, `test_forcar_so_age_com_a_integracao_ligada`) e os da carga em massa
+# (lista na seção "Testes" da especificação: V0, falha parcial, retomada, configurações restauradas, contagem).
 def test_bootstrap_recusa_indice_populado_e_forcar_preserva_notas_do_elastic(db, es, monkeypatch):
     criar_nota(db)
     monkeypatch.setattr(odm, "create_notas_doc_em_lote",
@@ -413,6 +428,8 @@ def test_bootstrap_recusa_indice_populado_e_forcar_preserva_notas_do_elastic(db,
     assert len(es.docs) == 2
 
 
+# [E2 T7.4 CA10] Adapte para o REF-A (`test_reconciliar_enfileira_faltando_sobrando_e_divergentes`, `test_reconciliar_sem_corrigir_nao_enfileira`): sem `origem`; documento sobrando e divergente
+# viram eventos; `corrigir=False` só relata.
 def test_reconciliacao_detecta_e_corrige_via_outbox(db, es):
     n1, n2 = criar_nota(db), criar_nota(db, 300.0)
     rel = integrador.reconciliar(db, es)

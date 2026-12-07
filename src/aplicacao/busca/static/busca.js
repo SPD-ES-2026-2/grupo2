@@ -43,6 +43,7 @@ function renderCandidatos() {
       b.type = "button";
       b.className = "chip" + (c.ativo ? "" : " removido");
       b.setAttribute("aria-pressed", String(c.ativo));
+      // [E2 T8.1] Mostrar `c.exibicao || c.valor` (candidatos de id e de GTIN trazem "<valor> : <nome>").
       b.textContent = c.valor;
       const s = document.createElement("small");
       s.textContent = Math.round(c.score) + "%";
@@ -99,6 +100,7 @@ $("#form-busca").addEventListener("submit", async (e) => {
 $("#btn-nova").addEventListener("click", () => { mostrar("etapa-a"); });
 
 $("#btn-avancar").addEventListener("click", async () => {
+  // [E2 T8.1] Enviar também `nome: c.nome` em cada selecionado (REF-A).
   const selecionados = candidatos.filter((c) => c.ativo).map((c) => ({ coluna: c.coluna, valor: c.valor }));
   $("#msg-b").textContent = "Recuperando documentos...";
   try {

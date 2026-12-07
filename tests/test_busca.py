@@ -18,6 +18,8 @@ from src.aplicacao.servidor import app
 # ===========================================================================
 # config_busca
 # ===========================================================================
+# [E2 T8.1 T6.2 CA13] Testes novos (REF-A cobre parte): termo só com dígitos consulta as colunas de id; termo com máscara NÃO; entrada "²" não é id; GTIN devolve um candidato por PAR (gtin, nome);
+# a seleção de um par monta a query `nested` com os dois `term`; seleção sem `nome` mantém o comportamento antigo.
 def test_colunas_de_busca_estao_bem_formadas():
     assert {c["coluna"] for c in cfg.COLUNAS_BUSCA} == {"nome", "documento", "nome_produto", "gtin"}
     for c in cfg.COLUNAS_BUSCA:

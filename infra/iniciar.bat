@@ -2,6 +2,9 @@
 rem Sobe o Elasticsearch. Uso: infra\iniciar.bat [--popular] [--kibana]
 setlocal
 cd /d "%~dp0"
+rem [E2 T2.1] Mesmo ajuste do .sh: remover `--popular`/POPULAR e o bloco final que roda o integrador. ARMADILHA: este .bat sobe SÓ o Elasticsearch (`docker compose up -d elasticsearch`) e não espera o RabbitMQ; sem --kibana
+rem ele nem sobe o RabbitMQ, e o servidor da entrega 2 exige os dois. Use `up -d elasticsearch rabbitmq` (e `--profile kibana up -d elasticsearch rabbitmq kibana`) e acrescente o laço de espera do RabbitMQ
+rem (`docker exec rabbitmq rabbitmq-diagnostics -q ping`, 30 tentativas de 2 s). REF-A: infra/iniciar.bat. Sintaxe de `rem`: comentários só no início da linha.
 set POPULAR=0
 set KIBANA=0
 :args

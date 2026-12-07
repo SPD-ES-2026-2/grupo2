@@ -85,6 +85,8 @@
           <h1>Gestão de Notas Fiscais</h1>
           <p>Cadastre, consulte, edite e exclua notas fiscais armazenadas no Elasticsearch.</p>
         </div>
+        <!-- [E2 T5.2 RN02] Acrescente antes deste botão `btn-nova-zero` ("Nova nota (tudo do zero)", classe `escrita`) e depois dos botões os avisos
+             `<p class="aviso-limite" id="aviso-integracao" role="status" hidden>` e `<p class="aviso-campo" id="sync-status" role="status" hidden>`. Classe `escrita` neste botão também. -->
         <button type="button" class="btn btn-primario btn-grande" id="btn-nova">
           <svg><use href="#i-mais"/></svg>Nova nota fiscal
         </button>
@@ -99,6 +101,7 @@
         </article>
         <article class="card-indicador">
           <span class="indicador-icone marinho"><svg><use href="#i-banco"/></svg></span>
+          <!-- [E2 T5.2] Trocar os dois indicadores de origem (este e `ind-elastico`) por "Integração" (`ind-integracao`) e "Pendentes de sincronização" (`ind-pendencias`). `ind-total` e `ind-valor-pagina` ficam. -->
           <div><p class="indicador-rotulo">Origem relacional</p><p class="indicador-valor" id="ind-relacional">—</p>
           <p class="indicador-nota" id="ind-relacional-pct">carregadas do SQLite</p></div>
         </article>
@@ -135,6 +138,7 @@
           </div>
           <div class="campo">
             <label for="f-origem">Origem</label>
+            <!-- [E2 T5.2] REMOVER o `<select id="f-origem">` inteiro com o seu `<label>`. -->
             <select id="f-origem">
               <option value="">Todas as origens</option>
               <option value="relacional">Relacional (SQLite)</option>
@@ -234,6 +238,7 @@
           </div>
           <div class="campo">
             <span class="rotulo">Origem</span>
+            <!-- [E2 T5.2] REMOVER este bloco (campo "Origem" do formulário). -->
             <p class="valor-fixo" id="n-origem"><span class="selo selo-elastico">Elasticsearch</span></p>
           </div>
         </div>
@@ -244,6 +249,8 @@
           <h3><span class="secao-icone"><svg><use href="#i-vendedor"/></svg></span>Dados do vendedor</h3>
           <div class="campo">
             <label for="v-nome">Nome ou razão social *</label>
+            <!-- [E2 T5.2 RN02] Em cada seção de participante (vendedor `v-`, comprador `c-`): ANTES do nome, `<input id="v-id" type="number" min="1" step="1">` + `<p class="ref-nome" id="v-ref">`; nome/documento perdem o `required`;
+                 REMOVER `v-tipo` / `c-tipo` (selects de PF/PJ); depois do documento `<div class="parecidos" id="v-parecidos" hidden>`. Idem `c-`. Em modo padrão, nome e documento ficam ocultos (CSS `.modo-zero`). -->
             <input id="v-nome" type="text" maxlength="255" required autocomplete="off" aria-describedby="erro-v-nome">
             <p class="erro-campo" id="erro-v-nome"></p>
           </div>
@@ -303,6 +310,7 @@
           <div class="campo campo-total">
             <label for="n-valor">Valor total da nota (R$) *</label>
             <div class="input-com-botao">
+              <!-- [E2 T5.2 RN08 RN09] REMOVER o campo "Valor total" e o botão `#btn-somar`; REMOVER também `#aviso-total`, `#r-soma` e o bloco de resumo. O total aparece só na lista e no detalhe (vem calculado). -->
               <input id="n-valor" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="erro-n-valor aviso-total">
               <button type="button" class="btn btn-secundario" id="btn-somar" title="Preencher com a soma dos itens">Usar soma</button>
             </div>

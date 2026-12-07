@@ -12,6 +12,11 @@ GARANTIAS
   * Erros PERMANENTES (evento inválido, mapping rejeitado) vão direto para a DLQ.
   * IDEMPOTÊNCIA: ver `aplicar_evento` (event_id já visto + versão externa do Elasticsearch).
 """
+# [E2 T7.1 T7.3 T7.6 · MAPA DESTE ARQUIVO] REF-A: src/integracao/consumidor.py (194 linhas contra 148). Quatro mudanças:
+#   1. sem normalização (RN19): o documento vai como veio do SQLite;
+#   2. o resultado volta para o outbox (`registrar_resultado`: aplicado ou falha), que alimenta `contar_pendentes`, `/integracao` e o aviso "sincronizando" do /crud;
+#   3. sinal de vida e reconexão (`executar`), em vez de `FastStream.run()`;
+#   4. a assinatura da fila passa para `_assinar(broker)`, reutilizável quando a conexão é refeita.
 import asyncio
 import logging
 from collections import OrderedDict
@@ -25,11 +30,14 @@ from faststream.rabbit import RabbitBroker
 from src import config
 from src.integracao import config_mensageria as cm
 from src.integracao.eventos import EventoNota, TipoEvento
+# [E2 T7.1] REMOVER este import (a função deixa de existir). Acrescente `from contextlib import closing` e `from src.integracao import controle, outbox` (REF-A).
 from src.integracao.integrador import normalizar_nota
 from src.persistencia import odm
 
 log = logging.getLogger("consumidor")
 
+# [E2 T7.3] REF-A remove `app = FastStream(broker)` e o `@app.after_startup` (a topologia é declarada dentro de `executar`). Se mantiver o FastStream
+# app, o processo não emite sinal de vida e `controle.componentes()` o dará como fora do ar.
 broker = RabbitBroker(config.RABBITMQ_URL)
 app = FastStream(broker)
 
@@ -91,6 +99,8 @@ def aplicar_evento(evento: EventoNota, es=None) -> str:
                       version=evento.version, version_type="external")
             resultado = "removido"
         else:
+            # [E2 T7.1 RN19 CA12] Trocar por `doc = dict(evento.payload)` (cópia rasa basta; REF-A). Nenhuma conversão de documento, GTIN, nome, número ou data.
+            # O restante do bloco (setdefault de id_nota, `validar_nota(estrito=False)`, `es.index(..., version=evento.version, version_type="external")`) fica igual.
             doc = normalizar_nota(evento.payload, desativar_normalizacao=False)
             doc.setdefault("id_nota", evento.aggregate_id)
             odm.validar_nota(doc, estrito=False)
@@ -130,6 +140,10 @@ async def processar_com_retentativas(evento: EventoNota, es=None, dormir=asyncio
 # ---------------------------------------------------------------------------
 # FastStream
 # ---------------------------------------------------------------------------
+# [E2 T7.6 RN18 CA14] Antes desta função, crie `registrar_resultado(evento, erro=None, db_path=None)` (REF-A, linha 136): sem erro -> `outbox.marcar_aplicados(conn,
+# aggregate_id, version)`; com erro -> `outbox.marcar_falha(...)`. Em `tratar_evento`: `try: processar_com_retentativas` / `except Exception as erro: registrar_resultado(evento, erro); raise`
+# (o `raise` mantém o REJECT -> DLQ) / depois `registrar_resultado(evento)`. Troque o decorador por `_assinar(destino)` chamado para o broker global e para cada broker novo em `executar`.
+# Uma mensagem na DLQ NÃO bloqueia nada (RN18): a nota aparece em /integracao e é reenviada pelo botão ou na reativação.
 @broker.subscriber(cm.FILA, cm.EXCHANGE, ack_policy=AckPolicy.REJECT_ON_ERROR)
 async def tratar_evento(evento: EventoNota) -> None:
     """ACK se terminar sem erro; REJECT (sem requeue -> DLQ) se lançar exceção."""
@@ -143,6 +157,9 @@ async def _declarar_dlq() -> None:
     await cm.declarar_topologia(broker)
 
 
+# [E2 T7.3] Fim do arquivo: crie `async def executar(db_path=None)` (REF-A, linha 163): `controle.preparar_banco`; laço que conecta (`wait_for(connect, 5)`), declara a topologia,
+# inicia e a cada 2 s grava `controle.registrar_sinal("consumidor", rabbitmq_ok)` com `broker.ping(2.0)`. O `__main__` passa a ser `asyncio.run(executar())`.
+# Se o RabbitMQ cair depois, a conexão robusta do aio-pika se refaz sozinha; se NUNCA conectou, o laço tenta de novo. Nunca deixe a exceção de conexão derrubar o processo.
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
     asyncio.run(app.run())

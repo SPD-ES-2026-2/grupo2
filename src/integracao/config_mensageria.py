@@ -39,6 +39,8 @@ def url_rabbit() -> str:
     return config.RABBITMQ_URL
 
 
+# [E2 T7.5 T7.11] A topologia não muda. Atenção a dois usos novos: (1) `--forcar` esvazia FILA e DLQ com `purge()` (publicador._limpar_filas); só declare
+# a fila antes de esvaziar (esta função garante isso). (2) `OUTBOX_LOTE` (500) é também o gatilho de "lote cheio, não dorme" no ciclo do publicador.
 async def declarar_topologia(broker) -> None:
     """Cria exchanges, filas e bindings (idempotente). O publicador chama antes de publicar,
     para nenhum evento ser descartado por falta de fila."""

@@ -59,6 +59,8 @@ def contar(banco: Path, tabela: str) -> int:
         return conexao.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
 
 
+# [E2 T6.1 T4.1 RN09] Os dicionários de item deixam de ter `valor_total` (o ORM o calcula e RECUSA o campo). Este helper e `nota(...)` abaixo são usados em ~42 chamadas: mude aqui primeiro.
+# REF-A: tests/test_persistencia.py tem o mesmo arquivo já adaptado (a suíte do REF-A: 270 passam e 3 são pulados; aqui: 246 passam, 54 pulados e 2 xfail).
 def item(id_produto, quantidade="1", valor_unitario="10.00", valor_total=10.0) -> dict:
     return {"id_produto": id_produto, "quantidade": quantidade,
             "valor_unitario": valor_unitario, "valor_total": valor_total}
@@ -280,6 +282,7 @@ def test_produto_ciclo_completo(banco):
     assert orm.read_produto(id_p) is None
 
 
+# [E2 T6.1 RN07] Passa a ser: nome vazio/None é RECUSADO (ErroRegra); só `gtin` aceita None. Mantenha o caso de GTIN opcional.
 def test_produto_opcionais_aceitam_none(banco):
     id_p = orm.create_produto(None, None, "UN")
     assert orm.read_produto(id_p) == {"id_produto": id_p, "nome_produto": None, "gtin": None,
@@ -422,6 +425,9 @@ def test_notas_banco_vazio(banco):
     assert orm.read_notas_fiscais() == []
 
 
+# [E2 T6.4 T4.4 RN27 RN28 CA20 CA21 CA22 · SEM REF-A] Testes novos do ORM, ao lado deste: (1) `ordem="recentes"` em participantes/produtos = id decrescente e a 2ª página continua nela;
+# (2) notas: "padrao" = data e id crescentes (igual a hoje), "data_recente" e "id_recente"; notas do MESMO dia desempatam por id; (3) `id_participante`/`id_produto`/`id_nota` por igualdade exata
+# (ex.: id 7 não devolve 17 nem 70) e combinados por E com `busca` e com as datas; `read_itens_nota(id_produto=...)`; (4) `ordem` desconhecida = ValueError; (5) sem `ordem` nada muda.
 def test_notas_ordem_limit_offset_e_filtros_de_data(banco, vendedor, comprador):
     ids = {d: orm.create_nota_fiscal(d, 1.0, vendedor, comprador)
            for d in ("2024-03-01", "2024-01-15", "2024-02-10", "2024-02-20")}
@@ -533,6 +539,8 @@ def test_item_sem_valor_total_e_rejeitado(banco, vendedor, comprador, produto):
         orm.create_item_nota(id_nota, produto, "1", "1", None)
 
 
+# [E2 T6.1 T4.1] Com `calcular_total_item` recusando None/vazio, estes 2 testes passam a PASSAR; como o xfail é `strict`, a suíte fica VERMELHA ("XPASS(strict)") até removerem o decorador.
+# É o sinal de que a lacuna foi fechada: apague o `@pytest.mark.xfail(...)` e deixe o teste normal (esperando ErroRegra/ErroIntegridade).
 @pytest.mark.xfail(strict=True, reason=(
     "LACUNA NO CONTRATO: create_item_nota faz str(quantidade)/str(valor_unitario), então None "
     "vira o texto 'None' e a restrição NOT NULL nunca dispara. Corrigir em orm.py (rejeitar None "
@@ -741,6 +749,8 @@ def test_from_es_preserva_o_source_sem_converter():
 
 
 # ----- _preparar -----------------------------------------------------------
+# [E2 T6.1 T4.3 RN20] DAQUI até `test_filtro_de_origem` e nos testes do mapping (`test_mapping_de_participante`, `test_corpo_do_indice_e_strict_e_define_os_campos`): REMOVER as verificações de `origem` e `tipo_pessoa`
+# (propriedades esperadas do índice, `_preparar` com `origem`, `_query_filtros` com `origem`). Atualize os conjuntos de campos esperados do mapping.
 def test_preparar_aplica_valores_padrao():
     d = odm._preparar({k: v for k, v in nota_exemplo().items() if k != "itens"})
     assert d["itens"] == [] and d["origem"] == "elastico" and d["id_nota"] is None
@@ -1242,6 +1252,8 @@ def test_montar_documentos_gera_documentos_validos_para_o_odm(banco_populado):
         odm.validar_nota(d)
 
 
+# [E2 T6.1 T7.1] REMOVER os 3 testes de normalização do integrador (`..._desativada_...`, `test_montar_documentos_nao_normaliza_por_padrao`, `..._com_normalizacao_ligada_...`) e
+# `test_carga_com_normalizacao_tambem_indexa`; `normalizar_nota` deixa de existir. `test_montar_documentos_*` permanece (sem `origem`).
 def test_normalizar_nota_desativada_devolve_o_documento_inalterado(banco_populado):
     doc = integrador.montar_documentos(banco_populado["banco"])[0]
     copia = {**doc, "vendedor": dict(doc["vendedor"]), "itens": [dict(i) for i in doc["itens"]]}

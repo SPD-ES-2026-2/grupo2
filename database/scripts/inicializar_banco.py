@@ -12,6 +12,16 @@ from src import config
 ARQUIVO_CARGA = Path(__file__).resolve().parents[1] / "carga_inicial.sql.gz"
 
 
+# [E2 T1.1 CA15] Base da cópia local automática. Mantenha: (1) publicação ATÔMICA (banco temporário + link/rename):
+# nunca deixar um arquivo pela metade, senão o próximo start acharia que a cópia existe; (2) recusar quando
+# `destino` existe: a cópia de trabalho nunca é sobrescrita (é onde ficam as alterações do desktop).
+# Adicione ao lado uma função `garantir_banco(destino=None)`: se o arquivo não existe, chama
+# `inicializar_banco`; se existe, não faz nada. Atenção: `main()` abaixo termina com SystemExit quando o banco
+# já existe; `garantir_banco` NÃO pode se comportar assim (ela roda a cada subida do servidor).
+# O tempo de restauração (33.699 notas, ~101 mil itens) é de alguns segundos: avise no terminal ("criando a
+# cópia local do banco...") para ninguém achar que travou.
+# [E2 T1.2] Não ative o WAL aqui. O modo WAL é gravado no arquivo, mas quem o liga é `controle.preparar_banco`
+# (REF-A: src/integracao/controle.py), que roda em todo start e é idempotente.
 def inicializar_banco(destino: Path) -> None:
     """Publica a base completa em um caminho novo, sem sobrescrever outra base."""
     if destino.exists():

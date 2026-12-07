@@ -58,6 +58,14 @@ class EditorCadastro(ttk.Labelframe):
         self._cancelar()
 
 
+# [E2 T3.1 REF-A views/janela_principal.py::EditorNota (linhas 61 a 126)] Para a nota, o editor muda: campos data/vendedor/comprador + uma tabelinha de itens (id_produto, quantidade,
+# valor unitário) com "Adicionar item" e "Remover item"; salvar chama `controlador.salvar_nota(dados, itens, chave)` (UMA transação, nota e itens juntos).
+# O total NÃO aparece no editor ("o total é calculado"). `AbaCadastro._abrir_editor` escolhe `EditorNota` quando `entidade == "nota_fiscal"` e carrega os itens com `itens_da_nota`.
+# [E2 T4.4 RN27 RN28 · SEM REF-A] Nesta classe entram: (a) o filtro ID: nada a fazer na tela, o laço `for ... in self._cadastro.filtros` já cria uma caixa por filtro;
+# (b) o controle de ordem: um `ttk.Combobox(state="readonly")` com os rótulos de `cadastro.ordens` (ou um botão que alterna), criado só se `ordens` não for vazio; ao mudar,
+# guarde `self._ordem` e chame `self._carregar(0, self._filtros_aplicados)`; (c) `_carregar` passa `ordem=self._ordem` ao `controlador.listar`.
+# ARMADILHAS: o filtro de ITENS usa o nome `id_nota` e `filtrar_itens(id_nota)`/`_abrir_editor` o leem pelo nome: não renomeie. `_filtrar` envia TODOS os filtros como texto;
+# campo vazio vira None no controlador (não é erro). Se `listar` levanta ErroDesktop, `_carregar` já mostra a mensagem e NÃO limpa a tabela: mantenha esse comportamento (CA22).
 class AbaCadastro(ttk.Frame):
     def __init__(self, mestre, entidade, controlador, *, ver_itens=None):
         super().__init__(mestre, padding=12)

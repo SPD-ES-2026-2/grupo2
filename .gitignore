@@ -10,6 +10,10 @@ venv/
 .idea/
 
 # Banco SQLite gerado localmente e arquivos auxiliares
+# [E2 T1.1] Já cobre a cópia local. Não adicione `!/database/db_relacional` (isso é do REF-A, que versiona esse
+# arquivo). O arquivo versionado deste repositório é `database/carga_inicial.sql.gz`: confira com
+# `git status` que ele continua sem alteração depois de rodar o sistema (CA15). Com o WAL ligado (T1.2) surgem
+# `db_relacional-wal` e `db_relacional-shm`: já estão listados abaixo; não retire.
 /database/db_relacional
 /database/db_relacional-journal
 /database/db_relacional-wal

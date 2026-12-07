@@ -9,6 +9,12 @@ Decisão de padronização de texto: nomes de participantes e de produtos ficam 
 sem acento e sem espaços extras (é o padrão que já predomina na base de participantes).
 Se o grupo preferir outro padrão, só `normalizar_texto` precisa mudar.
 """
+# [E2 T7.1 RN19 · ARQUIVO A REMOVER] Este módulo inteiro sai do projeto: nenhuma normalização em Python antes do Elasticsearch.
+# O documento no Elasticsearch deve ser IDÊNTICO ao do SQLite (CA12): documento com máscara continua com máscara; o acento fica; quantidade e
+# valor unitário continuam texto. A busca sem acento e por dígitos funciona pelos analyzers do índice (odm.py), que ficam.
+# Quem importa daqui (remover junto): integrador.py (import e `_Resolvedor`), consumidor.py (via `integrador.normalizar_nota`),
+# tests/test_integracao.py (3 primeiros testes e import) e tests/test_persistencia.py::test_normalizar_nota_desativada_...
+# `git rm` o arquivo no MESMO commit que remove esses usos, senão os imports quebram a suíte inteira.
 import copy
 import re
 import unicodedata

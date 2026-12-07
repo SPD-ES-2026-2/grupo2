@@ -21,6 +21,12 @@ NORMALIZAÇÃO (TODO do integrante 7)
   `desativar_normalizacao`; quando True ela NÃO mexe em nada; os dados só são normalizados
   quando o parâmetro é False. Na linha de comando: `--normalizar` liga a normalização.
 """
+# [E2 T7.1 T7.9 T7.10 T7.11 · MAPA DESTE ARQUIVO] REF-A: src/integracao/integrador.py (98 linhas contra 384). É o arquivo que MAIS encolhe:
+#   SAI:     normalizar_nota, sincronizar_relacional_para_elastic, tudo de ELASTIC -> RELACIONAL (_Resolvedor,
+#            sincronizar_elastic_para_relacional, _texto_numero), bootstrap_relacional_para_elastic, e o CLI (--sentido/--normalizar/--corrigir).
+#   FICA:    montar_documentos (sem origem/normalização), _ler_documentos_elastic, _assinatura, reconciliar (sem origem; sem normalizar).
+#   ENTRA:   preparar_indice, recriar_indice (REF-A) e, SEM REF-A, a CARGA EM MASSA (T7.9 a T7.11): gerar_documentos_em_lotes + carga_em_massa.
+# Regra de ouro (RN11 RN17): este módulo só LÊ o SQLite. Na operação normal nunca grava no Elasticsearch; a única exceção é a carga em massa.
 import argparse
 import json
 import sqlite3
@@ -38,6 +44,8 @@ from src.persistencia import odm
 # ---------------------------------------------------------------------------
 # NORMALIZAÇÃO  (Integrante 7: implemente)
 # ---------------------------------------------------------------------------
+# [E2 T7.1 RN19] REMOVER a função e o import de `normalizador` acima. Não deixe uma versão "desligada" por compatibilidade: o consumidor
+# e os testes que a chamam também são removidos (ver consumidor.py e tests/). O parâmetro `desativar_normalizacao` desaparece de todas as assinaturas.
 def normalizar_nota(doc: dict, desativar_normalizacao: bool = True) -> dict:
     """
     Recebe UM documento (já no formato do mapping) e devolve o documento normalizado.
@@ -66,6 +74,9 @@ def normalizar_nota(doc: dict, desativar_normalizacao: bool = True) -> dict:
 # ---------------------------------------------------------------------------
 # Relacional -> documentos
 # ---------------------------------------------------------------------------
+# [E2 T7.1 T7.9] Remover o parâmetro e a chamada a `normalizar_nota`; remover `"origem": "relacional"` do documento. Continua servindo a
+# `reconciliar` e aos testes. ARMADILHA: lê o banco INTEIRO na memória (a especificação aceita isso para a reconciliação, "fica de fora desta entrega").
+# A carga em massa NÃO pode usar esta função: usa o gerador em lotes (RN24). Adicione `timeout=30` ao `sqlite3.connect` (REF-A).
 def montar_documentos(db_path=None, desativar_normalizacao: bool = True) -> list[dict]:
     """Lê o SQLite (JOINs em memória, 3 consultas) e devolve 1 documento por nota fiscal."""
     conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
@@ -118,6 +129,7 @@ def montar_documentos(db_path=None, desativar_normalizacao: bool = True) -> list
 # ---------------------------------------------------------------------------
 # RELACIONAL -> ELASTIC  (pronto)
 # ---------------------------------------------------------------------------
+# [E2 T7.5 T7.10 RN22] REMOVER. Esta função apaga o índice e grava em série, sem versão. Sua substituta é `carga_em_massa` (comentário ao final do arquivo).
 def sincronizar_relacional_para_elastic(db_path=None, es=None,
                                         desativar_normalizacao: bool = True) -> dict:
     """
@@ -144,6 +156,9 @@ def sincronizar_relacional_para_elastic(db_path=None, es=None,
 # ---------------------------------------------------------------------------
 # ELASTIC -> RELACIONAL
 # ---------------------------------------------------------------------------
+# [E2 T7.1] DAQUI ATÉ `bootstrap_relacional_para_elastic` (inclusive) fica o sentido ELASTIC -> RELACIONAL: REMOVER `_texto_numero`, `_Resolvedor`,
+# `sincronizar_elastic_para_relacional` e `bootstrap_relacional_para_elastic`. MANTER apenas `_ler_documentos_elastic` (a `reconciliar` usa).
+# Depois de removido, nenhuma nota "nasce" no Elasticsearch (RN17); toda nota tem `id_nota` gerado pelo SQLite.
 def _ler_documentos_elastic(es):
     """Todos os documentos do índice (scroll). Isolado numa função para facilitar testes."""
     return helpers.scan(es, index=config.ES_INDEX, query={"query": {"match_all": {}}})
@@ -314,12 +329,20 @@ def bootstrap_relacional_para_elastic(db_path=None, es=None, forcar: bool = Fals
     return sincronizar_relacional_para_elastic(db_path, es, desativar_normalizacao=False)
 
 
+# [E2 T7.4] No REF-A a assinatura compara os dois lados "como estão" (sem normalizar, sem mexer em `id_nota`). Como ambos os lados vêm do
+# mesmo SQLite sem transformação, `quantidade`/`valor_unitario` são texto nos dois: a comparação é estável. Não converta tipos aqui.
 def _assinatura(doc: dict) -> str:
     d = dict(doc)
     d["id_nota"] = None if d.get("id_nota") is None else str(d["id_nota"])
     return json.dumps(d, sort_keys=True, ensure_ascii=False, default=str)
 
 
+# [E2 T7.4 RN16 RN17 CA10] Diferenças com o REF-A: (1) `corrigir=True` por padrão e usa `registrar_eventos` numa transação só; (2) chama
+# `es.indices.refresh` antes de comparar (senão documentos recém-gravados parecem faltar); (3) sem `origem`, sem o campo "pendentes_de_importacao",
+# sem normalização; (4) `faltando`/`sobrando`/`divergentes` como listas de ints. É a "correção das diferenças" da reativação e do start com
+# índice já populado. O SQLite sempre prevalece: sobrando => `nota.excluida`; faltando => `nota.criada`; divergente => `nota.atualizada`.
+# LIMITAÇÃO CONHECIDA (aceita pela especificação): carrega TODOS os documentos do Elasticsearch na memória a cada reinício. NÃO rode isto
+# depois de uma carga em massa recém-concluída: o gerador já garantiu a igualdade, e a conta é cara (REF-A não distingue; aqui deve distinguir).
 def reconciliar(db_path=None, es=None, corrigir: bool = False) -> dict:
     """Compara SQLite x Elastic (somente notas com origem relacional) e acusa divergências:
       faltando_no_elastic | sobrando_no_elastic | divergentes.
@@ -356,6 +379,26 @@ def reconciliar(db_path=None, es=None, corrigir: bool = False) -> dict:
     return rel
 
 
+# [E2 T7.9 T7.10 T7.11 RN21 a RN26 CA16 a CA19 · SEM REF-A · O QUE ESCREVER AQUI] Esboço da carga em massa (detalhes e armadilhas: seção "Carga em massa" da especificação):
+#
+#     def gerar_documentos_em_lotes(conn, tamanho=1000):          # T7.9
+#         # `conn` JÁ está dentro da transação de leitura. Paginação por chave: WHERE n.id_nota > :ultimo ORDER BY n.id_nota LIMIT :tamanho.
+#         # Uma consulta com DOIS JOINs em participante (vendedor e comprador); itens do lote por FAIXA (id_nota > primeiro-1 AND <= ultimo), nunca por IN(...).
+#         # Monta o MESMO dicionário de outbox.montar_documento_nota (RN24). `yield` uma lista (lote) por vez; nunca o banco inteiro.
+#
+#     def carga_em_massa(db_path=None, es=None) -> dict:          # T7.10
+#         1. controle.gravar("carga_em_andamento", 1) e controle.gravar("consistente", 0)   # ANTES de recriar o índice
+#         2. índice recém-recriado e vazio (invariante: toda carga roda sobre índice novo)
+#         3. guardar number_of_replicas/refresh_interval atuais; put_settings(refresh_interval="-1", number_of_replicas=0)
+#         4. try: abrir conexão própria `isolation_level=None`, executar "BEGIN", e como PRIMEIRO comando
+#               V0 = max(1, SELECT COALESCE(MAX(id),0) FROM outbox_evento)      # RN23: mesma transação que lê as notas
+#            percorrer gerar_documentos_em_lotes(conn) -> parallel_bulk(version=V0, version_type="external"); coletar falhas
+#            (HTTP 409 conta como sucesso); contar notas do SQLite NESTA transação; encerrar a leitura (COMMIT)
+#         5. UM UPDATE: outbox.marcar_aplicados_ate(conn, V0)                                 # RN25
+#         6. notas que falharam -> outbox.registrar_eventos(conn, "nota.criada", ids)       # ids > V0: seguem pela fila
+#         7. finally: restaurar settings do índice (mesmo em erro) e `refresh`               # RN26
+#         8. conferir `es.count` x contagem do passo 4; só então controle.gravar("carga_em_andamento", 0)
+#     Quem chama é `publicador.sincronizar` (T7.11), em `asyncio.to_thread`, sem bloquear o laço de eventos.
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Integrador relacional <-> Elasticsearch")
     parser.add_argument("--sentido", default="bootstrap",

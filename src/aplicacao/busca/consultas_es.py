@@ -11,6 +11,11 @@ def so_digitos(t: str) -> str:
     return re.sub(r"\D", "", t)
 
 
+# [E2 T8.1 · REF-A consultas_es.py linhas 23 a 67] Funções novas deste arquivo: `termo_so_digitos`, `candidatos_id` e `pares_gtin`.
+# `termo_so_digitos` = entrada ESTRITAMENTE numérica ("21.667.453/0001-46" NÃO é id). ARMADILHA: o REF-A usa `str.isdigit()`, que também aceita
+# dígitos Unicode ("²", "٣"). Use `re.fullmatch(r"[0-9]+", termo.strip())`. Sem isto, um "²" viraria consulta de id e voltaria vazio sem erro.
+# `candidatos_id(es, coluna_cfg, termo, data_inicial, data_final)`: `search(size=1)` com `should` de `term` nos campos de `campos_es` (embrulhados em `nested` se `itens.*`),
+# respeitando o filtro de datas; extrai o nome do 1º documento achado; devolve `[{"valor": id, "nome": nome}]` ou `[]`.
 def termo_parece_codigo(termo: str) -> bool:
     """Predominantemente numérico (tolera separadores como . - /)."""
     flags = [c.isdigit() for c in termo]
@@ -108,6 +113,10 @@ def _termo_exato(campo: str, tipo: str, valor: str) -> dict | None:
     return {"term": {f"{campo}.keyword": {"value": valor}}}
 
 
+# [E2 T8.1 CA13] Dois casos novos dentro do laço de `selecionados`: (1) coluna de tipo "id": `term` exato em cada campo de `campos_es`, sem passar por `_termo_exato`;
+# (2) coluna `gtin` com `sel["nome"]` presente: o par escolhido "GTIN : nome" vira UMA query `nested` em `itens` com `must` de
+# `term itens.gtin.digitos` + `term itens.nome_produto.keyword` (dentro do MESMO item; duas queries separadas casariam GTIN de um item com nome de outro).
+# Sem `nome` (cliente antigo), cai no comportamento atual (só GTIN). Limitação: `.keyword` ignora textos acima de 256 caracteres; nome muito longo não casa o par.
 def documentos_selecionados(es, selecionados: list[dict], data_inicial=None, data_final=None) -> list[dict]:
     """Todos os documentos que contêm QUALQUER um dos (coluna, valor) escolhidos (OU),
     respeitando o filtro de data. Ordenados por data e id_nota."""

@@ -10,6 +10,8 @@ from src.integracao import integrador, outbox
 from src.persistencia import orm
 
 
+# [E2 T1.1 CA15] Testes novos para `garantir_banco`: cria quando não existe (só no caminho padrão); NÃO mexe quando existe; não altera `carga_inicial.sql.gz` (comparar hash antes e depois);
+# publicação atômica (nenhum arquivo parcial se a restauração falhar no meio). Mantenha os existentes: eles protegem o comportamento estrito.
 def test_inicializacao_recria_a_base_e_preserva_dados_locais(tmp_path, monkeypatch):
     destino = tmp_path / "database" / "db_relacional"
     monkeypatch.setattr(config, "DB_RELACIONAL_PATH", destino)
