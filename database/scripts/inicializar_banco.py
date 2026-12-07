@@ -1,4 +1,8 @@
-"""Recria a base de demonstração a partir do SQL versionado."""
+"""Restaura a base de demonstração a partir do SQL versionado.
+
+Uso manual:  python -m database.scripts.inicializar_banco
+Automático:  `garantir_banco()` cria a cópia local na primeira execução (servidor e desktop).
+"""
 
 import gzip
 import os
@@ -10,25 +14,22 @@ from tempfile import TemporaryDirectory
 from src import config
 
 ARQUIVO_CARGA = Path(__file__).resolve().parents[1] / "carga_inicial.sql.gz"
+PREFIXO_TEMPORARIO = ".restaurando_"
 
 
-# [E2 T1.1 CA15] Base da cópia local automática. Mantenha: (1) publicação ATÔMICA (banco temporário + link/rename):
-# nunca deixar um arquivo pela metade, senão o próximo start acharia que a cópia existe; (2) recusar quando
-# `destino` existe: a cópia de trabalho nunca é sobrescrita (é onde ficam as alterações do desktop).
-# Adicione ao lado uma função `garantir_banco(destino=None)`: se o arquivo não existe, chama
-# `inicializar_banco`; se existe, não faz nada. Atenção: `main()` abaixo termina com SystemExit quando o banco
-# já existe; `garantir_banco` NÃO pode se comportar assim (ela roda a cada subida do servidor).
-# O tempo de restauração (33.699 notas, ~101 mil itens) é de alguns segundos: avise no terminal ("criando a
-# cópia local do banco...") para ninguém achar que travou.
-# [E2 T1.2] Não ative o WAL aqui. O modo WAL é gravado no arquivo, mas quem o liga é `controle.preparar_banco`
-# (REF-A: src/integracao/controle.py), que roda em todo start e é idempotente.
+# Publicação ATÔMICA (banco temporário + link/rename): nunca fica um arquivo pela metade, senão o próximo start
+# acharia que a cópia existe. Recusa quando `destino` existe: a cópia de trabalho nunca é sobrescrita (é onde
+# ficam as alterações do desktop). O WAL não é ligado aqui: quem o liga, em todo start e de forma idempotente, é
+# `src.integracao.controle.preparar_banco`.
+# A pasta temporária fica ao lado do destino (mesmo volume, necessário para o link/rename) e tem o prefixo
+# `.restaurando_`, ignorado pelo `.gitignore`: se o processo for morto no meio, nada aparece no `git status`.
 def inicializar_banco(destino: Path) -> None:
     """Publica a base completa em um caminho novo, sem sobrescrever outra base."""
     if destino.exists():
         raise FileExistsError(destino)
 
     destino.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=destino.parent) as pasta:
+    with TemporaryDirectory(dir=destino.parent, prefix=PREFIXO_TEMPORARIO) as pasta:
         banco_temporario = Path(pasta) / destino.name
         with gzip.open(ARQUIVO_CARGA, "rt", encoding="utf-8") as carga:
             with closing(sqlite3.connect(banco_temporario)) as banco:
@@ -45,6 +46,38 @@ def inicializar_banco(destino: Path) -> None:
             banco_temporario.rename(destino)
         else:
             os.link(banco_temporario, destino)
+
+
+def garantir_banco(destino: str | Path | None = None) -> bool:
+    """Cria a cópia local do banco se ela ainda não existe. Devolve True só quando criou.
+
+    Roda a cada subida do servidor e do desktop, então, ao contrário de `main()`, não falha quando o banco
+    já existe: nesse caso não faz nada (a cópia de trabalho nunca é tocada).
+
+    * Sem `destino`, usa `config.DB_RELACIONAL_PATH`, e só cria se esse for o caminho padrão do projeto. Se
+      `DB_RELACIONAL_PATH` aponta para outro arquivo que não existe, não cria nada: quem for usá-lo recebe
+      `FileNotFoundError` de `config.exigir_banco_relacional`.
+    * Com `destino` explícito, cria nesse caminho se ele não existe.
+    * Dois processos subindo juntos (servidor e desktop) são seguros: a publicação é atômica e quem perde a
+      corrida só encontra o arquivo já pronto.
+    * A base versionada (`carga_inicial.sql.gz`) é apenas lida.
+    """
+    if destino is None:
+        if not config.usa_banco_padrao():
+            return False
+        destino = config.DB_RELACIONAL_PATH
+    destino = Path(destino)
+    if destino.exists():
+        return False
+
+    # A restauração leva alguns segundos (33.699 notas, ~101 mil itens): avisa para ninguém achar que travou.
+    print(f"[banco] criando a cópia local do banco em {destino} ...", flush=True)
+    try:
+        inicializar_banco(destino)
+    except FileExistsError:
+        return False  # outro processo publicou a cópia entre a verificação e a publicação
+    print("[banco] cópia local criada.", flush=True)
+    return True
 
 
 def main() -> None:

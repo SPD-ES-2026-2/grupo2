@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from src import config
 from src.aplicacao.api_rest import router as router_crud
 from src.aplicacao.busca_auditoria import router as router_busca
+from src.integracao import controle
 
 BASE = Path(__file__).parent
 app = FastAPI(title="Auditoria de Notas Fiscais")
@@ -41,6 +42,12 @@ def inicio():
 
 
 if __name__ == "__main__":
+    # [T1.1 T1.2] Primeira execução: cria a cópia local do banco, instala o outbox, liga o WAL e cria as tabelas de
+    # controle (`controle.preparar_banco`, idempotente). [E2 T2.1] Quando o `lifespan` existir, é nele que isto passa a rodar.
+    try:
+        controle.preparar_banco()
+    except FileNotFoundError as erro:
+        raise SystemExit(str(erro)) from None
     # [E2 T2.1 CA11] ARMADILHA: com `reload=True` o uvicorn sobe um processo-filho e reinicia a cada salvamento de arquivo. Resultado: publicador e consumidor
     # duplicados e `--forcar` executado mais de uma vez (apagaria o índice de novo a cada reload). Passe o objeto `app` (não a string) e REMOVA o reload, como o REF-A.
     # `--forcar` só grava o PEDIDO no banco (`forcar_carga=1`); quem o executa, uma vez, é o publicador, quando a integração está no ar.

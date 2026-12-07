@@ -6,6 +6,7 @@ uvicorn>=0.29.0
 rapidfuzz>=3.6.0
 pytest>=8.0.0
 httpx>=0.27.0
+httpx2
 # [E2] Nenhuma dependência nova é necessária: `helpers.parallel_bulk` já vem em `elasticsearch`; o SQLite e o `asyncio.to_thread` são da biblioteca padrão.
 faststream[rabbit]>=0.6.0
 # Tkinter vem com o Python (Linux: sudo apt install python3-tk)

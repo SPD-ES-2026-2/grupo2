@@ -79,7 +79,7 @@ def normalizar_nota(doc: dict, desativar_normalizacao: bool = True) -> dict:
 # A carga em massa NÃO pode usar esta função: usa o gerador em lotes (RN24). Adicione `timeout=30` ao `sqlite3.connect` (REF-A).
 def montar_documentos(db_path=None, desativar_normalizacao: bool = True) -> list[dict]:
     """Lê o SQLite (JOINs em memória, 3 consultas) e devolve 1 documento por nota fiscal."""
-    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path), timeout=config.SQLITE_TIMEOUT_S)
     conn.row_factory = sqlite3.Row
     try:
         participantes = {

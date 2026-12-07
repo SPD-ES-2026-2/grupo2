@@ -11,16 +11,16 @@ from pathlib import Path
 from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String, create_engine
 from sqlalchemy.orm import declarative_base, relationship, sessionmaker
 
-from src.config import BASE_DIR, DB_RELACIONAL_PATH
+from src.config import BASE_DIR, DB_RELACIONAL_PATH, SQLITE_TIMEOUT_S
 
 DB_PATH = DB_RELACIONAL_PATH  # database/db_relacional (configurável em src/config.py)
 DATABASE_URL = f"sqlite:///{DB_PATH}"
 
-# [E2 T1.2] Acrescente `connect_args={"timeout": 30}` (REF-A faz isso). Sem espera por bloqueio, o desktop, o
-# servidor, o publicador e a carga em massa disputam o mesmo arquivo e o SQLite devolve "database is locked"
-# na hora. O `PRAGMA journal_mode = WAL` NÃO vai aqui (é gravado no arquivo, uma vez, por `controle.preparar_banco`).
-# O mesmo `timeout` vale para o motor secundário criado em `orm._fabrica_sessoes` e para `outbox.conectar`.
-engine = create_engine(DATABASE_URL, echo=False, future=True)
+# Espera por bloqueio: sem `timeout`, o desktop, o servidor, o publicador e a carga em massa disputam o mesmo
+# arquivo e o SQLite devolve "database is locked" na hora. Com ele, a conexão espera até SQLITE_TIMEOUT_S (30 s).
+# O `PRAGMA journal_mode = WAL` NÃO vai aqui: ele é gravado no arquivo, uma vez, por `controle.preparar_banco`.
+# O mesmo `timeout` vale para o motor secundário de `orm._fabrica_sessoes` e para `outbox.conectar`.
+engine = create_engine(DATABASE_URL, echo=False, future=True, connect_args={"timeout": SQLITE_TIMEOUT_S})
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 

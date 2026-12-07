@@ -59,12 +59,9 @@ event.listen(models.engine, "connect", _ativar_chaves_estrangeiras)
 _fabricas: dict[str, sessionmaker] = {}
 
 
-# [E2 T1.1 T1.2] Duas diferenças do REF-A que NÃO devem ser copiadas cegamente:
-#   * O REF-A cria a cópia do banco AQUI (se o caminho é o padrão e não existe). Neste repositório a criação é feita
-#     nos pontos de entrada (ver comentário em src/config.py). Mantenha este trecho estrito: `tests/test_inicializacao_banco.py
-#     ::test_processos_informam_base_ausente...` exige sqlite3.OperationalError citando "inicializar_banco" e nenhum arquivo criado.
-#   * Copie do REF-A a espera por bloqueio: `connect_args={"timeout": 30}` no `create_engine` do motor secundário
-#     (abaixo), igual ao `models.engine`.
+# Este trecho é ESTRITO: não cria a cópia do banco (isso é feito nos pontos de entrada, ver src/config.py).
+# `tests/test_inicializacao_banco.py::test_processos_informam_base_ausente...` exige sqlite3.OperationalError
+# citando "inicializar_banco" e nenhum arquivo criado. O motor secundário espera por bloqueio como `models.engine`.
 def _fabrica_sessoes() -> sessionmaker:
     try:
         caminho = str(config.exigir_banco_relacional(DB_PATH))
@@ -73,7 +70,8 @@ def _fabrica_sessoes() -> sessionmaker:
     if caminho == str(models.DB_PATH):
         return models.SessionLocal
     if caminho not in _fabricas:
-        motor = create_engine(f"sqlite:///{caminho}", poolclass=NullPool, future=True)
+        motor = create_engine(f"sqlite:///{caminho}", poolclass=NullPool, future=True,
+                              connect_args={"timeout": config.SQLITE_TIMEOUT_S})
         event.listen(motor, "connect", _ativar_chaves_estrangeiras)
         _fabricas[caminho] = sessionmaker(bind=motor, autoflush=False)
     return _fabricas[caminho]

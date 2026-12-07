@@ -16,24 +16,32 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 
-# Banco relacional SQLite (gerado localmente pela carga inicial).
-# [E2 T1.1 CA15] DECISÃO: como entregar a "cópia local do banco".
-#   Neste repositório a base VERSIONADA é `database/carga_inicial.sql.gz` (ninguém a altera) e a cópia de
-#   trabalho é `database/db_relacional`, que o `.gitignore` já ignora e `inicializar_banco.py` já gera.
-#   Isso já cumpre o CA15; falta só criá-la AUTOMATICAMENTE na primeira execução (hoje é um comando manual).
-#   ARMADILHA: não copie o desenho do REF-A (config.py de lá tem DB_BASE_PATH = db_relacional versionado +
-#   DB_LOCAL_PATH = db_local). Ele inverte o papel do nome `db_relacional`, exige desfazer o `.gitignore`
-#   e quebra `tests/test_inicializacao_banco.py`. Aproveite do REF-A só a LÓGICA de
-#   `controle.preparar_banco` (criar a cópia de forma atômica quando ela não existe).
-#   Como fazer: crie `garantir_banco(destino=None)` em `database/scripts/inicializar_banco.py` (que já
-#   tem `inicializar_banco(destino)` atômico) e chame-a SÓ nos pontos de entrada: `servidor`, `desktop_mvc.main`,
-#   `controle.preparar_banco`. Não ponha a chamada aqui: `inicializar_banco.py` importa `config` (import circular).
-#   Vale só para o caminho padrão; se DB_RELACIONAL_PATH apontar para um arquivo que não existe, continue
-#   falhando com FileNotFoundError (é o que o REF-A faz).
-DB_RELACIONAL_PATH = Path(os.getenv("DB_RELACIONAL_PATH", BASE_DIR / "database" / "db_relacional"))
+# Banco relacional SQLite.
+# A base VERSIONADA é `database/carga_inicial.sql.gz` (somente leitura: nada a altera). A cópia de trabalho é
+# `database/db_relacional`, ignorada pelo Git, e é nela que o desktop, a API e a integração leem e gravam.
+# A cópia é criada AUTOMATICAMENTE na primeira execução por `database.scripts.inicializar_banco.garantir_banco`,
+# chamada nos pontos de entrada (servidor, desktop e `controle.preparar_banco`). Ela não é chamada daqui porque
+# `inicializar_banco.py` importa este módulo (import circular).
+DB_RELACIONAL_PADRAO = BASE_DIR / "database" / "db_relacional"
+DB_RELACIONAL_PATH = Path(os.getenv("DB_RELACIONAL_PATH", DB_RELACIONAL_PADRAO))
+
+# Espera, em segundos, por um bloqueio do SQLite antes de falhar com "database is locked". Vale para todas as
+# conexões do projeto (SQLAlchemy, sqlite3 puro e outbox): o desktop, o servidor, o publicador e a carga em massa
+# gravam e leem o mesmo arquivo ao mesmo tempo.
+SQLITE_TIMEOUT_S = float(os.getenv("SQLITE_TIMEOUT_S", "30"))
 
 
-# [E2 T1.1] Esta função deve continuar ESTRITA: não cria arquivo. `tests/test_inicializacao_banco.py ::
+def usa_banco_padrao(caminho: str | Path | None = None) -> bool:
+    """True quando `caminho` (por padrão, `DB_RELACIONAL_PATH`) é a cópia local padrão do projeto.
+
+    Só nesse caso a cópia é criada automaticamente. Se `DB_RELACIONAL_PATH` aponta para outro arquivo que não
+    existe, nada é criado e quem o usar recebe `FileNotFoundError` (ver `exigir_banco_relacional`).
+    """
+    alvo = DB_RELACIONAL_PATH if caminho is None else Path(caminho)
+    return alvo.resolve() == Path(DB_RELACIONAL_PADRAO).resolve()
+
+
+# Esta função é ESTRITA: nunca cria arquivo. `tests/test_inicializacao_banco.py ::
 # test_processos_informam_base_ausente_sem_criar_arquivo_vazio` exige FileNotFoundError mencionando
 # "inicializar_banco" e que nenhum arquivo vazio apareça. A criação automática fica nos pontos de entrada.
 def exigir_banco_relacional(caminho: str | Path | None = None) -> Path:

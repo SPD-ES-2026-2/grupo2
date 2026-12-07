@@ -38,11 +38,13 @@ def _inserir_para_varias(tipo: str, select_ids: str) -> str:
             f"SELECT lower(hex(randomblob(16))), '{tipo}', id_nota, {_MS} FROM ({select_ids});")
 
 
-# [E2 T7.2] No CREATE TABLE abaixo, acrescente `aplicado_em TEXT, falhou_em TEXT, erro TEXT` (ordem do REF-A). Mantenha `criado_em_ms`
-# (informativo, usado só em `occurred_at`). Mantenha os 9 triggers como estão. ARMADILHA: bases criadas pela versão anterior
-# já têm a tabela SEM essas colunas e `CREATE TABLE IF NOT EXISTS` não as acrescenta: faça `ALTER TABLE ... ADD COLUMN` quando
-# `PRAGMA table_info(outbox_evento)` não listar a coluna (REF-A: `instalar`). Índice extra do REF-A, parcial, acelera as consultas
-# de pendências: `CREATE INDEX IF NOT EXISTS ix_outbox_abertos ON outbox_evento (aggregate_id) WHERE aplicado_em IS NULL`.
+# [T1.2] A tabela guarda também as FALHAS DE ENVIO: `aplicado_em` (o consumidor gravou no Elasticsearch), `falhou_em` e
+# `erro` (o evento foi para a DLQ). As colunas já nascem no CREATE TABLE e `_garantir_colunas_de_falha` as acrescenta em
+# bancos criados pela versão anterior (`CREATE TABLE IF NOT EXISTS` não altera tabela existente). O índice parcial
+# `ix_outbox_abertos` acelera as consultas de pendências.
+# [E2 T7.2] Falta, deste item: manter `criado_em_ms` (informativo, usado só em `occurred_at`) e os 9 triggers como estão.
+COLUNAS_DE_FALHA = ("aplicado_em", "falhou_em", "erro")
+
 DDL = [
     """CREATE TABLE IF NOT EXISTS outbox_evento (
          id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -50,7 +52,10 @@ DDL = [
          event_type    TEXT    NOT NULL,
          aggregate_id  INTEGER NOT NULL,
          criado_em_ms  INTEGER NOT NULL,
-         publicado_em  TEXT)""",
+         publicado_em  TEXT,
+         aplicado_em   TEXT,
+         falhou_em     TEXT,
+         erro          TEXT)""",
     "CREATE INDEX IF NOT EXISTS ix_outbox_pendentes ON outbox_evento (publicado_em, id)",
     # --- nota_fiscal
     f"CREATE TRIGGER IF NOT EXISTS trg_outbox_nota_ins AFTER INSERT ON nota_fiscal BEGIN "
@@ -76,32 +81,42 @@ DDL = [
     + _inserir_para_varias("nota.atualizada",
                            "SELECT DISTINCT id_nota FROM item_nota WHERE id_produto = NEW.id_produto")
     + " END",
+    # --- pendências por nota (parcial: só as linhas ainda não aplicadas)
+    "CREATE INDEX IF NOT EXISTS ix_outbox_abertos ON outbox_evento (aggregate_id) WHERE aplicado_em IS NULL",
 ]
 
 
-# [E2 T7.2 T1.2] (1) Continue usando `config.exigir_banco_relacional` (REF-A usa `sqlite3.connect` direto, que CRIA um arquivo vazio
-# se o caminho não existe; aqui isso é proibido, ver tests/test_inicializacao_banco.py). (2) Acrescente `timeout=30` ao connect.
-# (3) Quem chama: `controle.preparar_banco`, no start do servidor, do publicador e do consumidor. O comando `--instalar` do `__main__`
-# deixa de ser necessário (T2.3: tire do README).
-# (4) SEM REF-A, RECOMENDADO: reservar o id 1 do outbox. Depois de criar a tabela, execute (idempotente):
+# [T1.2] Estritas e com espera por bloqueio: usam `config.exigir_banco_relacional` (não criam arquivo vazio se o caminho não
+# existe; ver tests/test_inicializacao_banco.py) e `timeout=config.SQLITE_TIMEOUT_S` (publicador, consumidor e API leem e
+# gravam o outbox ao mesmo tempo que o desktop escreve). `instalar` é idempotente e roda em todo start, chamada por
+# `controle.preparar_banco` (servidor, publicador, consumidor); o comando `--instalar` abaixo deixa de ser necessário.
+# [E2 T7.2] Falta, deste item (SEM REF-A, RECOMENDADO): reservar o id 1 do outbox. Depois de criar a tabela, execute (idempotente):
 #     INSERT INTO sqlite_sequence(name, seq) SELECT 'outbox_evento', 1
 #     WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'outbox_evento');
 # Motivo: numa base nova o outbox está vazio, V0 = 0, e a carga grava com versão mínima 1. Sem a reserva, o PRIMEIRO evento real teria
 # versão 1 == versão da carga e o Elasticsearch o rejeitaria (conflito), perdendo a primeira alteração. Com a reserva, o primeiro
 # evento é o id 2. Testado no SQLite 3.45: o próximo `INSERT` recebe id 2.
+def _garantir_colunas_de_falha(conn: sqlite3.Connection) -> None:
+    existentes = {linha[1] for linha in conn.execute("PRAGMA table_info(outbox_evento)")}
+    for coluna in COLUNAS_DE_FALHA:
+        if coluna not in existentes:
+            conn.execute(f"ALTER TABLE outbox_evento ADD COLUMN {coluna} TEXT")
+
+
 def instalar(db_path=None) -> None:
-    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path), timeout=config.SQLITE_TIMEOUT_S)
     try:
         with conn:
-            for comando in DDL:
+            conn.execute(DDL[0])
+            _garantir_colunas_de_falha(conn)   # antes do índice parcial, que usa `aplicado_em`
+            for comando in DDL[1:]:
                 conn.execute(comando)
     finally:
         conn.close()
 
 
-# [E2 T1.2] `timeout=30` também aqui (publicador, consumidor e API leem/gravam o outbox ao mesmo tempo que o desktop escreve).
 def conectar(db_path=None) -> sqlite3.Connection:
-    conn = sqlite3.connect(config.exigir_banco_relacional(db_path))
+    conn = sqlite3.connect(config.exigir_banco_relacional(db_path), timeout=config.SQLITE_TIMEOUT_S)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn

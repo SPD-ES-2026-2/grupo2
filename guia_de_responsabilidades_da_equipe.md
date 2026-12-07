@@ -20,15 +20,18 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ## 2. Detalhamento por Integrante
 
-<!-- [E2 T1.1 T1.2 T2.3] Acrescente: criação automática da cópia local, WAL, espera de 30 s por bloqueio; a base versionada continua `database/carga_inicial.sql.gz`. -->
 ### Integrante 1 — Banco de Dados Relacional
 
 * **Responsável** — Deivison Oliveira da Silva.
 * **Estado** — **Pronto**. Deivison incluiu o banco e o gerador em `ab88024`, registrou a responsabilidade em `c4f1a4c` e ampliou a base em `dedefb8`. A exportação `database/carga_inicial.sql.gz` permite restaurar as 33.699 notas e suas relações com `python -m database.scripts.inicializar_banco`. O teste `tests/test_inicializacao_banco.py` verifica a restauração e a preservação dos dados locais.
-* **Arquivos** — `database/carga_inicial.sql.gz`, `database/scripts/inicializar_banco.py`, `database/scripts/popular_banco.py` e o arquivo local `database/db_relacional`.
+* **Entrega 2 (T1.1 a T1.3)** — **Pronto**, sem commit ainda (autor **A confirmar**). Evidências: `tests/test_inicializacao_banco.py`, `tests/test_controle.py` e `tests/test_conferencia_base.py` (295 testes passando na suíte, 51 pulados por exigirem Elasticsearch real) e clones limpos abertos pelo servidor e pelo desktop. **Pendências:** conferir o CA15 com `git status` após o commit; o integrante 2 (T2.1) move a chamada de `controle.preparar_banco` do `__main__` do servidor para o `lifespan`; o integrante 7 (T7.3) acrescenta a lógica de estado (`ativar`, `desativar`, `componentes`, `situacao`), troca `outbox.instalar` por `controle.preparar_banco` no publicador e no consumidor e reserva o id 1 do outbox (T7.2); o integrante 4 (T4.1) reaproveita `conferir_base.calcular_total_item` ou testa a equivalência.
+* **Arquivos** — `database/carga_inicial.sql.gz`, `database/scripts/inicializar_banco.py`, `database/scripts/popular_banco.py` e o arquivo local `database/db_relacional`. Entrega 2: `src/config.py`, `.gitignore`, `src/integracao/controle.py`, `database/scripts/conferir_base.py`, `docs/conferencia-da-base.md` e, para a espera por bloqueio, `models.py`, `orm.py`, `outbox.py` e `integrador.py`.
 * **Responsabilidades:**
   * Criar e popular o banco SQLite chamado exatamente **`db_relacional`** (sem extensão) antes do início das demais tarefas.
   * Garantir a estrutura física das 4 tabelas (`participante`, `produto`, `nota_fiscal`, `item_nota`) e a injeção controlada de inconsistências nas colunas suscetíveis a erro (`participante.nome`, `participante.documento`, `produto.nome_produto` e `produto.gtin`).
+  * **T1.1 — Cópia local automática:** `garantir_banco()` cria `database/db_relacional` a partir de `carga_inicial.sql.gz` na primeira execução (servidor, desktop e `controle.preparar_banco`). A criação é atômica, nunca sobrescreve a cópia e só vale no caminho padrão; a base versionada nunca é alterada (CA15).
+  * **T1.2 — Controle e concorrência:** tabelas `integracao_estado` e `processo_sinal`, colunas de falha no outbox, modo WAL ligado em todo start (`controle.preparar_banco`) e espera de 30 s por bloqueio em todas as conexões.
+  * **T1.3 — Conferência:** `python -m database.scripts.conferir_base` confere RN01, RN03 e RN08. Resultado em [docs/conferencia-da-base.md](docs/conferencia-da-base.md).
 
 ---
 

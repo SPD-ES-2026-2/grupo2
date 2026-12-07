@@ -62,7 +62,7 @@ Em uma cópia nova, crie e popule o SQLite antes de usar o desktop, a carga do E
 python -m database.scripts.inicializar_banco
 ```
 
-O comando restaura os registros de demonstração em `database/db_relacional`. Se o arquivo já existe, use a base existente ou configure `DB_RELACIONAL_PATH` para recriá-la em outro caminho.
+Este passo manual é opcional: `python -m src.aplicacao.servidor` e `python -m src.aplicacao.desktop_mvc` criam `database/db_relacional` sozinhos na primeira execução (alguns segundos). O comando restaura os registros de demonstração em `database/db_relacional`. Se o arquivo já existe, use a base existente ou configure `DB_RELACIONAL_PATH` para recriá-la em outro caminho.
 
 ### 2. Subir a infraestrutura (Docker)
 
@@ -156,6 +156,7 @@ Todas são opcionais e estão definidas em `src/config.py`.
 | Variável | Padrão |
 | :--- | :--- |
 | `DB_RELACIONAL_PATH` | `database/db_relacional` |
+| `SQLITE_TIMEOUT_S` | `30` (espera por bloqueio do SQLite, em segundos) |
 | `ES_URL` | `http://localhost:9200` |
 | `ES_INDEX` | `notas_fiscais_auditoria` |
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` |
@@ -215,6 +216,7 @@ python -m pytest
 database/
   carga_inicial.sql.gz           dados e esquema da base de demonstração
   scripts/inicializar_banco.py  restaura o SQLite em database/db_relacional
+  scripts/conferir_base.py      confere a base contra RN01, RN03 e RN08
   scripts/popular_banco.py      geração original a partir do JSON de entrada
 infra/
   docker-compose.yml         Elasticsearch, RabbitMQ e Kibana (opcional)
@@ -252,7 +254,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 
 | # | Responsável | Papel | Estado |
 | :--- | :--- | :--- | :--- |
-| 1 | Deivison Oliveira da Silva | Banco SQLite e dados de demonstração | **Pronto** — carga reproduzível a partir do SQL versionado. |
+| 1 | Deivison Oliveira da Silva | Banco SQLite e dados de demonstração | **Pronto** — carga reproduzível; entrega 2 (cópia local automática, WAL, tabelas de controle, conferência da base) implementada. Pendente: commit e `git status` do CA15. |
 | 2 | Mateus Almeida | Docker, carga inicial, servidor HTTP e documentação do mapping | **Pronto** |
 | 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** |
 | 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** |
@@ -268,6 +270,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - `ab88024` (25/11): estrutura inicial do projeto, banco `db_relacional` populado, script de geração dos dados e guia de responsabilidades. O Git registra o commit como `sicdavyd`.
 - `c4f1a4c` (25/11): registro do responsável pela criação e pela carga inicial do banco.
 - **Validação:** a carga versionada deriva da base ampliada em `dedefb8`. A restauração preserva as quatro tabelas e suas chaves estrangeiras. [Inicialização do SQLite](#banco-de-dados-sqlite)
+- 07/12 (commit **A confirmar**), **entrega 2:** cópia local criada automaticamente, WAL, espera de 30 s por bloqueio, tabelas de controle e conferência da base (RN01, RN03, RN08). [Resultado da conferência](docs/conferencia-da-base.md)
 - **Relatório:** [docs/deivison-oliveira-da-silva.md](docs/deivison-oliveira-da-silva.md)
 
 #### Mateus Almeida — Integrantes 2, 6 e 8 (infraestrutura, testes unitários e busca)
@@ -319,7 +322,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 
 ## Banco de dados SQLite
 
-O Git guarda o esquema e os registros de demonstração em `database/carga_inicial.sql.gz`, exportados da base ampliada por Deivison em `dedefb8`. Registros, identificadores e sequências são restaurados pelo comando `python -m database.scripts.inicializar_banco`. O SQLite resultante é gerado localmente e ignorado pelo Git.
+O Git guarda o esquema e os registros de demonstração em `database/carga_inicial.sql.gz`, exportados da base ampliada por Deivison em `dedefb8`. Registros, identificadores e sequências são restaurados pelo comando `python -m database.scripts.inicializar_banco`. O SQLite resultante é gerado localmente e ignorado pelo Git. O servidor liga o modo WAL (`controle.preparar_banco`), por isso aparecem `db_relacional-wal` e `db_relacional-shm`, também ignorados. Para conferir a base: `python -m database.scripts.conferir_base` ([resultado](docs/conferencia-da-base.md)).
 
 | Tabela | Registros |
 | :--- | ---: |

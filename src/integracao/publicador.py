@@ -7,11 +7,10 @@ estiver fora do ar, as linhas continuam pendentes e saem quando ele voltar (nada
 Rodar (processo separado, fica em loop):   python -m src.integracao.publicador
 """
 # [E2 T7.3 T7.4 T7.5 T7.11 RN12 RN13 RN16 · MAPA DESTE ARQUIVO] REF-A: src/integracao/publicador.py (177 linhas contra 90) + src/integracao/controle.py
-# (arquivo NOVO de 162 linhas; não existe neste zip). O publicador deixa de ser "só publica" e vira o COORDENADOR da integração:
+# (162 linhas no REF-A). Já existe aqui uma parte, entregue pelo integrante 1 (T1.2): `preparar_banco`, `ler`, `gravar`, `registrar_sinal`, `ler_sinais` e as tabelas; falta `ativar`, `desativar`, `componentes` e `situacao` (T7.3). O publicador deixa de ser "só publica" e vira o COORDENADOR da integração:
 # a cada ciclo registra o sinal de vida, confere os componentes, (re)sincroniza quando preciso e só então publica.
 # ORDEM DE TRABALHO: 1) outbox (T7.2)  2) controle.py (T1.2/T7.3)  3) este arquivo (`Coordenador`, `sincronizar`, `_sinal`)  4) carga em massa (T7.11).
-# Ao criar `controle.py` a partir do REF-A, mude APENAS `preparar_banco`: o REF-A copia `DB_BASE_PATH -> DB_LOCAL_PATH` (desenho que este
-# repositório NÃO adota; ver src/config.py). Aqui ela deve: criar a cópia via `inicializar_banco.garantir_banco` quando o caminho é o padrão e não
+# `preparar_banco` JÁ está pronta (não copie a do REF-A: ela copia `DB_BASE_PATH -> DB_LOCAL_PATH`, desenho que este repositório NÃO adota; ver src/config.py). Ela: criar a cópia via `inicializar_banco.garantir_banco` quando o caminho é o padrão e não
 # existe; `outbox.instalar`; `PRAGMA journal_mode = WAL`; criar as tabelas `integracao_estado` e `processo_sinal`; e semear (INSERT OR IGNORE)
 # `ativada=1`, `consistente=0`, `forcar_carga=0`, `resincronizar=0`, `banco_id=<uuid>` e, NOVO, `carga_em_andamento=0`.
 # Todo o resto de controle.py (ler, gravar, ativar, desativar, registrar_sinal, componentes, situacao) pode ser copiado como está.

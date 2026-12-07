@@ -9,12 +9,14 @@ venv/
 .vscode/
 .idea/
 
-# Banco SQLite gerado localmente e arquivos auxiliares
-# [E2 T1.1] Já cobre a cópia local. Não adicione `!/database/db_relacional` (isso é do REF-A, que versiona esse
-# arquivo). O arquivo versionado deste repositório é `database/carga_inicial.sql.gz`: confira com
-# `git status` que ele continua sem alteração depois de rodar o sistema (CA15). Com o WAL ligado (T1.2) surgem
-# `db_relacional-wal` e `db_relacional-shm`: já estão listados abaixo; não retire.
+# Banco SQLite gerado localmente e arquivos auxiliares.
+# O arquivo versionado é `database/carga_inicial.sql.gz`; `database/db_relacional` é a cópia de trabalho, criada
+# automaticamente na primeira execução (garantir_banco) e nunca versionada. Depois de rodar o sistema, o
+# `git status` não deve mostrar alteração em `carga_inicial.sql.gz` (CA15).
 /database/db_relacional
 /database/db_relacional-journal
+# Modo WAL (ativado em todo start por `controle.preparar_banco`): estes dois arquivos acompanham o banco.
 /database/db_relacional-wal
 /database/db_relacional-shm
+# Pasta temporária da restauração (some sozinha; só sobra se o processo for morto no meio).
+/database/.restaurando_*/
