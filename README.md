@@ -126,6 +126,10 @@ Não precisa de Docker. Usa direto o SQLite local.
 python -m src.aplicacao.desktop_mvc
 ```
 
+Na aba **Notas fiscais**, use **Novo** ou **Editar** para gravar a nota e seus itens de uma vez. Informe IDs já cadastrados nas abas de participantes e produtos. As listagens exibem os totais calculados pelo sistema. Uma nota deve ficar com pelo menos um item.
+
+Use o botão de ordenação nas abas **Participantes**, **Produtos** e **Notas fiscais**. Ao mudar a ordem, a listagem volta à primeira página. O filtro **ID** procura um registro pelo número exato e combina com os demais filtros. Em **Itens de nota**, é possível combinar os IDs da nota e do produto.
+
 ### Variáveis de ambiente
 
 Todas são opcionais e estão definidas em `src/config.py`.
@@ -233,7 +237,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 | :--- | :--- | :--- | :--- |
 | 1 | Deivison Oliveira da Silva | Banco SQLite e dados de demonstração | **Pronto** — carga reproduzível; entrega 2 (cópia local automática, WAL, tabelas de controle, conferência da base) implementada. Pendente: commit e `git status` do CA15. |
 | 2 | Mateus Almeida | Docker, carga inicial, servidor HTTP e documentação do mapping | **Pronto** |
-| 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** |
+| 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** — entrega 2 (T3.1 a T3.5: editor de nota com itens, totais calculados, ordenação, filtros por ID e testes do desktop). |
 | 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** — entrega 2 (T4.1 a T4.4: totais calculados, nota completa em uma transação, ordem e filtro por id, mapping sem `origem` e `tipo_pessoa`) implementada em `orm.py` e `odm.py`. Pendente: adaptar os chamadores e os testes aos contratos novos (integrantes 3, 5, 6 e 7). |
 | 5 | Mateus Silva | API REST e página `/crud` | **Pronto** |
 | 6 | Mateus Almeida | Testes unitários: classes de domínio, repositórios ORM/ODM, integrador e busca | **Pronto**|
@@ -270,6 +274,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - Filtros, paginação, formulários de criação e edição, confirmação antes de excluir, navegação da nota para seus itens e uso da chave composta nos itens.
 - Testes do desktop com SQLite temporário e pelos controles Tkinter, em `tests/test_desktop_mvc.py`.
 - **Validação:** 16 testes aprovados no Windows com Tkinter; o desktop abriu as quatro abas com o banco do projeto sem alterá-lo.
+- **Entrega 2** — Nota e itens no mesmo editor, mensagens de recusa de exclusão, ordenação e filtros exatos por ID, com testes do controlador e da janela.
 - **Relatório:** [docs/thiago-nascente-borges.md](docs/thiago-nascente-borges.md)
 
 #### Amanda Soares — Integrante 4 (ORM/ODM)

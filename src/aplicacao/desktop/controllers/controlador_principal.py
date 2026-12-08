@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from src.aplicacao.desktop.models.modelo_base import ErroDesktop, REPOSITORIOS, executar
+from src.persistencia import orm
 
 
 def _id(texto: str) -> int:
@@ -58,57 +59,62 @@ class Campo:
             raise ErroDesktop(f"{self.rotulo} — {erro}.") from erro
 
 
-# [E2 T3.1 T3.2 T3.3 T4.4 RN27 RN28 · MAPA DESTE ARQUIVO] REF-A tem: `leitura` (colunas só exibidas: totais calculados), `CAMPOS_ITEM_DA_NOTA`, `ler_itens`, `salvar_nota`, `itens_da_nota`.
-# SEM REF-A (RN27/RN28): campo `ordens` em Cadastro, filtro de ID em quatro abas e o parâmetro `ordem` de `listar`.
-# Campos novos de `Cadastro` (todos com padrão, para não quebrar os que já existem):
-#     leitura: tuple[Campo, ...] = ()
-#     ordens: tuple[tuple[str, str], ...] = ()      # (valor_para_o_ORM, rótulo_na_tela); a 1ª é a padrão. Vazio = aba sem ordenação (Itens de nota).
 @dataclass(frozen=True)
 class Cadastro:
     titulo: str
     campos: tuple[Campo, ...]
     filtros: tuple[Campo, ...]
     erro_integridade: str = "Os dados violam uma restrição do cadastro."
+    leitura: tuple[Campo, ...] = ()      # colunas só exibidas (ex.: totais calculados)
+    ordens: tuple[tuple[str, str], ...] = ()   # (chave, rótulo); a primeira é a padrão. Vazio = sem botão
+
+
+ORDENS_CADASTRO = (("padrao", "mais antigos primeiro (ID crescente)"),
+                   ("recentes", "mais recentes primeiro (ID decrescente)"))
+ORDENS_NOTA = (("padrao", "padrão (data e ID crescentes)"),
+               ("data_recente", "data mais recente"),
+               ("id_recente", "ID mais recente"))
+
+
+CAMPOS_ITEM_DA_NOTA = (Campo("id_produto", "ID do produto", _id),
+                       Campo("quantidade", "Quantidade", _numero_em_texto),
+                       Campo("valor_unitario", "Valor unitário", _numero_em_texto))
 
 
 CADASTROS = {
-    # [E2 T4.4 RN27 RN28 CA20 CA21 CA22 · SEM REF-A] Para CADA aba, acrescente:
-    #   * um filtro "ID" (`Campo("id_participante", "ID", _id, opcional=True)` ao lado do filtro `busca`; em produto `id_produto`; em nota `id_nota` ao lado das duas datas;
-    #     em itens de nota `id_produto` ao lado de `id_nota`). O `nome` do Campo é o NOME DO PARÂMETRO do ORM: `listar` repassa `**parametros`.
-    #   * `ordens`: participante e produto = (("padrao","ID crescente"),("recentes","Mais recentes primeiro")); nota = (("padrao","Data crescente"),("data_recente","Data mais recente"),("id_recente","ID mais recente"));
-    #     item_nota = () (sem ordenação).
-    #   `_id` já recusa "abc", "0", "-3" e acima de 2**63-1 com a mensagem "informe um ID inteiro positivo válido": o `listar` devolve `ErroDesktop` e a janela o mostra
-    #   sem trocar a lista (CA22). Não reimplemente essa validação na janela.
     "participante": Cadastro(
         "Participantes",
         (Campo("nome", "Nome"), Campo("documento", "Documento")),
-        (Campo("busca", "Nome ou documento", opcional=True),),
+        (Campo("busca", "Nome ou documento", opcional=True),
+         Campo("id_participante", "ID", _id, opcional=True)),
+        ordens=ORDENS_CADASTRO,
     ),
     "produto": Cadastro(
         "Produtos",
-        # [E2 T3.1 RN07] Tirar `opcional=True`: nome e unidade do produto passam a ser obrigatórios, só o GTIN é opcional. Mantenha a regra igual no ORM (`create_produto`).
-        (Campo("nome_produto", "Nome do produto", opcional=True),
+        (Campo("nome_produto", "Nome do produto"),
          Campo("gtin", "GTIN", opcional=True), Campo("unidade", "Unidade")),
-        (Campo("busca", "Nome ou GTIN", opcional=True),),
+        (Campo("busca", "Nome ou GTIN", opcional=True),
+         Campo("id_produto", "ID", _id, opcional=True)),
+        ordens=ORDENS_CADASTRO,
     ),
     "nota_fiscal": Cadastro(
         "Notas fiscais",
-        # [E2 T3.1 RN08 RN09] A nota NÃO tem mais "Valor total" para digitar: REF-A deixa só data, vendedor e comprador em `campos` e põe o total em `leitura=(Campo("valor_total",
-        # "Valor total (calculado)", _numero),)`. O mesmo para o `valor_total` do item (`CADASTROS["item_nota"]`). A janela mostra as colunas de `leitura` na tabela, mas o editor não.
-        # ARMADILHA: a coluna `valor_total` precisa continuar na tabela: `janela_principal.AbaCadastro` monta as colunas com `(*campos, *leitura)`.
-        (Campo("data_emissao", "Emissão (AAAA-MM-DD)", _data), Campo("valor_total", "Valor total", _numero),
+        (Campo("data_emissao", "Emissão (AAAA-MM-DD)", _data),
          Campo("id_vendedor", "ID do vendedor", _id), Campo("id_comprador", "ID do comprador", _id)),
         (Campo("data_inicial", "Data inicial (AAAA-MM-DD)", _data, opcional=True),
-         Campo("data_final", "Data final (AAAA-MM-DD)", _data, opcional=True)),
+         Campo("data_final", "Data final (AAAA-MM-DD)", _data, opcional=True),
+         Campo("id_nota", "ID", _id, opcional=True)),
         "Confira se os IDs do vendedor e do comprador correspondem a participantes cadastrados.",
+        (Campo("valor_total", "Valor total (calculado)", _numero),),
+        ordens=ORDENS_NOTA,
     ),
     "item_nota": Cadastro(
         "Itens de nota",
-        (Campo("id_nota", "ID da nota", _id), Campo("id_produto", "ID do produto", _id),
-         Campo("quantidade", "Quantidade", _numero_em_texto),
-         Campo("valor_unitario", "Valor unitário", _numero_em_texto), Campo("valor_total", "Valor total", _numero)),
-        (Campo("id_nota", "ID da nota", _id, opcional=True),),
+        (Campo("id_nota", "ID da nota", _id), *CAMPOS_ITEM_DA_NOTA),
+        (Campo("id_nota", "ID da nota", _id, opcional=True),
+         Campo("id_produto", "ID do produto", _id, opcional=True)),
         "Confira os IDs da nota e do produto. Cada produto pode aparecer uma vez por nota.",
+        (Campo("valor_total", "Valor total (calculado)", _numero),),
     ),
 }
 
@@ -126,14 +132,21 @@ class ControladorPrincipal:
     def campos_chave(self, entidade: str) -> tuple[str, ...]:
         return REPOSITORIOS[entidade].chave
 
-    # [E2 T4.4 RN27] Nova assinatura: `listar(self, entidade, pagina=0, filtros=None, ordem=None)`. `ordem=None` = a 1ª de `cadastro.ordens` (a padrão; CA21: a aba abre como hoje).
-    # Valide: se `ordem` não está entre os valores de `cadastro.ordens`, ErroDesktop. Repasse `ordem=<valor>` ao ORM SOMENTE se a aba tem `ordens` (item_nota não tem; o ORM
-    # de itens não recebe `ordem`). A ordem vale ANTES da paginação: não ordene `registros` em Python, é o ORM que ordena e só depois aplica limit/offset.
-    # A janela guarda a ordem escolhida e a repassa a cada troca de página e a cada filtro: página 2 deve continuar na ordem escolhida (RN27).
-    def listar(self, entidade: str, pagina: int = 0, filtros: dict | None = None) -> Pagina:
+    def ordem_padrao(self, entidade: str) -> str | None:
+        ordens = CADASTROS[entidade].ordens
+        return ordens[0][0] if ordens else None
+
+    def listar(self, entidade: str, pagina: int = 0, filtros: dict | None = None,
+               ordem: str | None = None) -> Pagina:
         cadastro = CADASTROS[entidade]
         filtros = filtros or {}
         parametros = {campo.nome: campo.ler(filtros.get(campo.nome, "")) for campo in cadastro.filtros}
+        if cadastro.ordens:
+            if ordem is None:
+                ordem = self.ordem_padrao(entidade)
+            if ordem not in {chave for chave, _ in cadastro.ordens}:
+                raise ErroDesktop("Ordem de exibição inválida.")
+            parametros["ordem"] = ordem
         inicio = parametros.get("data_inicial")
         fim = parametros.get("data_final")
         if inicio and fim and inicio > fim:
@@ -168,6 +181,34 @@ class ControladorPrincipal:
         if not executar(repositorio.atualizar, *chave, erro_integridade=cadastro.erro_integridade, **alteracoes):
             raise ErroDesktop("O registro não está mais disponível. Atualize a lista e tente novamente.")
         return chave
+
+    def ler_itens(self, linhas: list[dict[str, str]]) -> list[dict]:
+        """Valida as linhas de item digitadas (texto) e devolve os itens para o ORM."""
+        itens = []
+        for posicao, linha in enumerate(linhas, start=1):
+            try:
+                itens.append({campo.nome: campo.ler(linha.get(campo.nome, "")) for campo in CAMPOS_ITEM_DA_NOTA})
+            except ErroDesktop as erro:
+                raise ErroDesktop(f"Item {posicao}: {erro}") from erro
+        if not itens:
+            raise ErroDesktop("A nota precisa de pelo menos um item.")
+        return itens
+
+    def salvar_nota(self, dados: dict[str, str], linhas_itens: list[dict[str, str]],
+                    chave: tuple[int, ...] | None = None) -> tuple[int, ...]:
+        """Cria ou altera a nota COM os itens, em uma transação."""
+        cadastro = CADASTROS["nota_fiscal"]
+        valores = {campo.nome: campo.ler(dados.get(campo.nome, "")) for campo in cadastro.campos}
+        valores["itens"] = self.ler_itens(linhas_itens)
+        repositorio = REPOSITORIOS["nota_fiscal"]
+        if chave is None:
+            return (executar(repositorio.criar, erro_integridade=cadastro.erro_integridade, **valores),)
+        if not executar(repositorio.atualizar, *chave, erro_integridade=cadastro.erro_integridade, **valores):
+            raise ErroDesktop("O registro não está mais disponível. Atualize a lista e tente novamente.")
+        return chave
+
+    def obter_nota_com_itens(self, id_nota: int) -> dict | None:
+        return executar(orm.read_nota_fiscal_completa, id_nota)
 
     def excluir(self, entidade: str, chave: tuple[int, ...]) -> None:
         excluiu = executar(

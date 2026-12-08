@@ -56,12 +56,13 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 3 — Interface Desktop MVC e Camada CRUD Relacional (SQL Puro)
 
 * **Responsável** — Thiago Nascente Borges.
-* **Estado** — **Pronto**. A interface Tkinter segue MVC e usa o CRUD em SQL puro já disponível em `orm.py` para participantes, produtos, notas fiscais e itens. Os testes do desktop cobrem os quatro cadastros, filtros, paginação, vínculos e a confirmação de exclusão. O aplicativo também abriu as quatro abas com o banco do projeto. [Relatório de Thiago Nascente Borges](docs/thiago-nascente-borges.md)
+* **Estado** — **Pronto**. Na entrega 2 (T3.1 a T3.5), a interface Tkinter usa o ORM da `main` para salvar nota e itens juntos e exibir os totais calculados. Os [testes do desktop](tests/test_desktop_mvc.py) cobrem o editor, as recusas de exclusão, a ordenação antes da paginação e os filtros exatos por ID. [Relatório de Thiago Nascente Borges](docs/thiago-nascente-borges.md)
 * **Arquivos** — `src/persistencia/orm.py`, `src/aplicacao/desktop_mvc.py`, `src/aplicacao/desktop/` e `tests/test_desktop_mvc.py`.
 * **Responsabilidades:**
   1. **Camada de Persistência (`src/persistencia/orm.py`):** Implementar as funções `create`, `read`, `update` e `delete` para `Participante`, `Produto`, `NotaFiscal` e `ItemNota`.
      * **Restrição obrigatória:** Nesta etapa, **não utilize ORM (SQLAlchemy)**. Escreva cada consulta em **SQL puro** usando `sqlite3` (a conversão para ORM será feita posteriormente pelo Integrante 4).
   2. **Interface Desktop (`src/aplicacao/desktop_mvc.py`):** Construir uma aplicação desktop (Tkinter ou PyQt) seguindo rigorosamente o padrão arquitetural **MVC (Model-View-Controller)** que consuma exclusivamente as funções de `src/persistencia/orm.py` para realizar o CRUD no `db_relacional`.
+  3. **Entrega 2** — Editar a nota e seus itens em uma tela, explicar recusas de exclusão e manter os totais calculados nas listagens. Na listagem de notas, alternar entre a ordem padrão, data mais recente e ID mais recente. Em participantes e produtos, alternar entre IDs crescentes e decrescentes. Nas quatro abas, combinar o filtro por ID com os demais filtros.
 * **Execução** — `python -m src.aplicacao.desktop_mvc`.
 * **Testes do desktop** — `python -m pytest tests/test_desktop_mvc.py`.
 

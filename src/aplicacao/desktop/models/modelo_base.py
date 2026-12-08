@@ -41,11 +41,11 @@ REPOSITORIOS = {
 }
 
 
-# [E2 T3.2 T4.2] Capture `orm.ErroRegra` ANTES de `orm.ErroIntegridade` e repasse a mensagem do ORM (`ErroDesktop(str(erro))`), como no REF-A. Sem isso, a regra
-# "último item não pode ser excluído" e a recusa de exclusão explicada (RN04) viram a frase genérica "Os dados violam uma restrição".
 def executar(operacao, *args, erro_integridade="Os dados violam uma restrição do banco.", **kwargs):
     try:
         return operacao(*args, **kwargs)
+    except orm.ErroRegra as erro:
+        raise ErroDesktop(str(erro)) from erro
     except orm.ErroIntegridade as erro:
         raise ErroDesktop(erro_integridade) from erro
     except sqlite3.Error as erro:
