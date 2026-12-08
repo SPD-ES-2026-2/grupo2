@@ -8,26 +8,30 @@ CONTRATO
                 (parâmetros None = "não alterar aquele campo")
   delete_*   -> True se apagou, False se não existia
   Violação de integridade (FK, NOT NULL, PK duplicada) -> ErroIntegridade.
+  Regra de negócio violada (RN01 a RN08: nota sem item, quantidade <= 0, produto repetido, último item,
+  exclusão de cadastro em uso, id inexistente...) -> ErroRegra, subclasse de ErroIntegridade com `campo`.
   Falha de acesso ao SQLite -> sqlite3.Error.
 
 Datas entram como 'AAAA-MM-DD' (str ou date) e saem como str.
-quantidade e valor_unitario são VARCHAR no banco: sempre str.
+quantidade e valor_unitario são VARCHAR no banco: sempre str (texto numérico com ponto decimal).
+Totais (item e nota) são sempre CALCULADOS aqui (RN08): nenhum create_/update_ os recebe.
 """
-# [E2 T4.1 T4.2 T4.4 · MAPA DESTE ARQUIVO] Quase tudo da entrega 2 no ORM já existe no REF-A
-# (src/persistencia/orm.py, 510 linhas contra as 328 daqui). Ordem sugerida de trabalho:
-#   1. T4.1  `_decimal`, `calcular_total_item`, `_recalcular_total` e totais fora das assinaturas (RN08, RN09).
-#   2. T4.2  `ErroRegra`, `_resolver_participante`, `_resolver_itens`, `_gravar_itens`, `create/update_nota_fiscal`
-#            novos, `parecidos_*`, último item (RN01 a RN07). Tudo numa transação só (RN02).
-#   3. T4.4  ordem e filtro por id nas leituras (RN27, RN28). SEM REF-A: o REF-A não tem; ver cada `read_*`.
-# O contrato público muda: quem chama `create_nota_fiscal`, `update_nota_fiscal`, `create_item_nota` e
-# `update_item_nota` deve ser ajustado junto (desktop: `modelo_base.py` e `controlador_principal.py`;
-# API: `api_rest.py`; testes: `tests/test_persistencia.py` tem ~42 chamadas). Não deixe a base quebrada
-# entre commits: combine com os integrantes 3, 5 e 6 antes de mudar as assinaturas.
+# Entrega 2 (integrante 4: T4.1 a T4.4). O contrato público MUDOU em relação à entrega 1:
+#   * totais (RN08/RN09): `valor_total` do item e da nota é SEMPRE calculado aqui; nenhuma função o recebe e `itens` com
+#     `valor_total` são recusados;
+#   * nota completa numa transação (RN01 a RN07): `create_nota_fiscal` e `update_nota_fiscal` aceitam ids existentes ou
+#     cadastros novos (participante e produto) e gravam tudo ou nada; `parecidos_participante`/`parecidos_produto`
+#     consultam cadastros com o mesmo documento/GTIN;
+#   * regras de negócio violadas levantam `ErroRegra` (subclasse de `ErroIntegridade`) com `campo` indicando onde;
+#   * listagens com ordem e filtro por id (RN27/RN28), aplicados antes de `limit/offset`.
+# Quem chama as assinaturas que mudaram (desktop, API, testes) é ajustado pelos integrantes 3, 5 e 6.
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from sqlalchemy import create_engine, event, or_, select
+from sqlalchemy import create_engine, event, func, or_, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import joinedload, selectinload, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -41,13 +45,18 @@ class ErroIntegridade(Exception):
     """FK violada, NOT NULL ausente, chave duplicada etc."""
 
 
-# [E2 T4.2 RN02 CA02] Acrescente aqui (REF-A orm.py, logo após `ErroIntegridade`):
-#     class ErroRegra(ErroIntegridade):  # regra de negócio violada; `campo` diz ONDE (ex.: ("itens", 0, "quantidade"))
-#         def __init__(self, mensagem, campo=()): super().__init__(mensagem); self.campo = tuple(campo)
-# Ser SUBCLASSE de ErroIntegridade é intencional: quem só trata ErroIntegridade continua funcionando.
-# ARMADILHA: quem trata os dois deve capturar `ErroRegra` ANTES de `ErroIntegridade` (REF-A:
-# desktop/models/modelo_base.py::executar), senão a mensagem específica se perde na genérica.
-# A API usa `campo` para montar o `loc` do erro 422 e o /crud sublinhar o campo certo (CA02).
+class ErroRegra(ErroIntegridade):
+    """Regra de negócio violada (RN01 a RN08). `campo` diz ONDE, ex.: ("itens", 0, "quantidade").
+
+    Ser subclasse de `ErroIntegridade` é intencional: quem só trata `ErroIntegridade` continua funcionando.
+    Quem trata os dois deve capturar `ErroRegra` ANTES, para não perder a mensagem específica.
+    """
+
+    def __init__(self, mensagem: str, campo=()):
+        super().__init__(mensagem)
+        self.campo = tuple(campo)
+
+
 def _ativar_chaves_estrangeiras(conexao, _registro):
     cursor = conexao.cursor()
     cursor.execute("PRAGMA foreign_keys = ON")
@@ -103,21 +112,18 @@ def _data(valor: str | date | None) -> date | None:
     return date.fromisoformat(valor)
 
 
-def _texto(valor) -> str | None:
-    return None if valor is None else str(valor)
+class _ErroDataInvalida(ErroRegra, ValueError):
+    """Data fora do formato AAAA-MM-DD. É ValueError (contrato antigo) e ErroRegra (traz `campo`)."""
 
 
-# [E2 T4.1 T4.2] `None` = "não alterar". Consequência: não dá para LIMPAR um campo opcional (GTIN) passando None.
-# O REF-A resolve com string vazia (`update_produto(..., gtin="")` apaga o GTIN). O desktop já faz essa
-# conversão em `controlador_principal.salvar` (`"" if valor is None else valor`): mantenha os dois lados coerentes.
-def _atualizar(sessao, modelo, chave, campos: dict) -> bool:
-    registro = sessao.get(modelo, chave)
-    if registro is None:
-        return False
-    for nome, valor in campos.items():
-        if valor is not None:
-            setattr(registro, nome, valor)
-    return True
+def _exigir_data(valor, campo=("data_emissao",)) -> date:
+    """Data de emissão obrigatória (RN07): vazia = ErroRegra; mal formada = ErroRegra que também é ValueError."""
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        raise ErroRegra("Informe a data de emissão.", campo)
+    try:
+        return _data(valor)
+    except (ValueError, TypeError) as erro:
+        raise _ErroDataInvalida("A data de emissão deve estar no formato AAAA-MM-DD.", campo) from erro
 
 
 def _excluir(sessao, modelo, chave) -> bool:
@@ -156,17 +162,98 @@ def _item(i: ItemNota | None) -> dict | None:
             "valor_unitario": i.valor_unitario, "valor_total": i.valor_total}
 
 
-# [E2 T4.2 RN07 RN02] Nome e documento obrigatórios (vazio ou só espaços = recusado com ErroRegra e `campo`).
-# REF-A: `_exigir_texto` + `_novo_participante(sessao, nome, documento, campo)` recebe a SESSÃO, para a nota poder criar
-# participantes novos na mesma transação (CA03: se algo falhar, nenhum participante sobra). `create_participante`
-# público apenas abre a sessão e delega. Não grave o documento "limpo": o SQLite guarda como foi digitado
-# (RN19: nada de normalização antes do Elasticsearch).
+# ---------------------------------------------------------------------------
+# Totais (T4.1, RN08 e RN09)
+# ---------------------------------------------------------------------------
+CENTAVOS = Decimal("0.01")
+_NUMERO = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")   # mesma forma que o desktop grava: ponto decimal, sem milhar
+
+
+def _numero_texto(valor) -> str:
+    """Forma gravada no SQLite (TEXTO) de quantidade e valor unitário: como digitado, sem espaços nas pontas.
+    `float` e `Decimal` (ex.: números vindos de JSON) saem em notação simples, nunca científica ("1e-05")."""
+    if isinstance(valor, float):
+        return format(Decimal(repr(valor)), "f")
+    if isinstance(valor, Decimal):
+        return format(valor, "f")
+    return str(valor).strip()
+
+
+def _decimal(valor, campo, rotulo: str) -> Decimal:
+    """Texto/número -> Decimal. None, vazio ou não numérico = ErroRegra (nunca vira o texto "None")."""
+    if valor is None or isinstance(valor, bool) or (isinstance(valor, str) and not valor.strip()):
+        raise ErroRegra(f"Informe {rotulo}.", campo)
+    texto = _numero_texto(valor)
+    if not _NUMERO.fullmatch(texto):
+        raise ErroRegra(f"{rotulo[0].upper()}{rotulo[1:]} deve ser um número com ponto decimal (ex.: 10.55).", campo)
+    return Decimal(texto)
+
+
+def calcular_total_item(quantidade, valor_unitario, campo=()) -> Decimal:
+    """RN08: quantidade x valor unitário, 2 casas, arredondamento comercial (meio para cima), em Decimal (nunca float).
+
+    quantidade > 0 e valor unitário >= 0 (RN07). Ex.: 3 x 10.555 = 31.665 -> 31.67 (com float daria 31.66).
+    `campo` é o prefixo do caminho do item (ex.: ("itens", 0)) para o erro dizer ONDE.
+    """
+    campo = tuple(campo)
+    qtd = _decimal(quantidade, (*campo, "quantidade"), "a quantidade")
+    if qtd <= 0:
+        raise ErroRegra("A quantidade deve ser maior que zero.", (*campo, "quantidade"))
+    unitario = _decimal(valor_unitario, (*campo, "valor_unitario"), "o valor unitário")
+    if unitario < 0:
+        raise ErroRegra("O valor unitário não pode ser negativo.", (*campo, "valor_unitario"))
+    try:
+        return (qtd * unitario).quantize(CENTAVOS, ROUND_HALF_UP)
+    except InvalidOperation as erro:
+        raise ErroRegra("Quantidade e valor unitário resultam num total grande demais.", campo) from erro
+
+
+def _somar(totais) -> float:
+    """Soma de totais já arredondados (Decimal) -> valor gravado na nota (FLOAT no esquema)."""
+    return float(sum(totais, Decimal(0)).quantize(CENTAVOS, ROUND_HALF_UP))
+
+
+def _recalcular_total(sessao, id_nota: int) -> None:
+    """nota.valor_total = soma dos valor_total dos itens (RN08). Chamar DEPOIS do flush dos itens."""
+    sessao.flush()
+    nota = sessao.get(NotaFiscal, id_nota)
+    gravados = sessao.scalars(select(ItemNota.valor_total).where(ItemNota.id_nota == id_nota))
+    nota.valor_total = _somar(Decimal(repr(float(total))) for total in gravados)
+
+
+# ---------------------------------------------------------------------------
+# Participante
+# ---------------------------------------------------------------------------
+def _exigir_texto(valor, campo, rotulo: str) -> str:
+    """Texto obrigatório (RN07): None, vazio ou só espaços = ErroRegra. Devolve o valor COMO FOI DIGITADO (RN19)."""
+    if valor is not None and not isinstance(valor, str):
+        valor = str(valor)
+    if valor is None or not valor.strip():
+        raise ErroRegra(f"Informe {rotulo}.", campo)
+    return valor
+
+
+def _texto_opcional(valor) -> str | None:
+    """Campo opcional (GTIN): None, vazio ou só espaços = sem valor."""
+    if valor is None or not str(valor).strip():
+        return None
+    return str(valor)
+
+
+def _novo_participante(sessao, nome, documento, campo=()) -> int:
+    """Cria o participante NA SESSÃO recebida (a nota pode criar participantes na mesma transação: CA03)."""
+    campo = tuple(campo)
+    participante = Participante(
+        nome=_exigir_texto(nome, (*campo, "nome"), "o nome do participante"),
+        documento=_exigir_texto(documento, (*campo, "documento"), "o documento do participante"))
+    sessao.add(participante)
+    sessao.flush()
+    return participante.id_participante
+
+
 def create_participante(nome: str, documento: str) -> int:
     with _sessao() as sessao:
-        participante = Participante(nome=nome, documento=documento)
-        sessao.add(participante)
-        sessao.flush()
-        return participante.id_participante
+        return _novo_participante(sessao, nome, documento)
 
 
 def read_participante(id_participante: int) -> dict | None:
@@ -174,140 +261,333 @@ def read_participante(id_participante: int) -> dict | None:
         return _participante(sessao.get(Participante, id_participante))
 
 
-# [E2 T4.4 RN27 RN28 · SEM REF-A] Acrescentar DOIS parâmetros novos, ambos com padrão que preserva o comportamento de hoje:
-#     read_participantes(limit=100, offset=0, busca=None, id_participante=None, ordem="padrao")
-#   * `id_participante`: igualdade exata (`Participante.id_participante == valor`). Combina com `busca` por E (dois `.where`).
-#   * `ordem`: "padrao" = id crescente (como hoje); "recentes" = id decrescente. Valor desconhecido = ValueError (não ignore em silêncio).
-#   A ordem entra no `select` ANTES de `.limit().offset()` (RN27: "vale antes da paginação"). Hoje o `order_by` já está
-#   antes, então só troque a coluna/direção em vez de reordenar a lista em Python depois do limit.
-#   Os nomes `id_participante`, `id_produto`, `id_nota` e `ordem` são os usados pelo desktop como kwargs: o
-#   `ControladorPrincipal.listar` repassa `**parametros` com o `nome` de cada filtro; mudar um nome aqui exige mudar lá.
-def read_participantes(limit: int = 100, offset: int = 0, busca: str | None = None) -> list[dict]:
-    """`busca` filtra por trecho do nome ou do documento (LIKE)."""
-    consulta = select(Participante).order_by(Participante.id_participante).limit(limit).offset(offset)
+# [RN27 RN28] `ordem`: "padrao" = id crescente (como sempre foi); "recentes" = id decrescente. A ordem entra no `select`
+# ANTES de `limit/offset` (vale antes da paginação). Nome desconhecido = ValueError (não é ignorado em silêncio).
+ORDENS_PARTICIPANTE = {"padrao": (Participante.id_participante,),
+                       "recentes": (Participante.id_participante.desc(),)}
+ORDENS_PRODUTO = {"padrao": (Produto.id_produto,),
+                  "recentes": (Produto.id_produto.desc(),)}
+ORDENS_NOTA = {"padrao": (NotaFiscal.data_emissao, NotaFiscal.id_nota),
+               "data_recente": (NotaFiscal.data_emissao.desc(), NotaFiscal.id_nota.desc()),
+               "id_recente": (NotaFiscal.id_nota.desc(),)}
+_ID_MAXIMO = 2**63 - 1   # maior inteiro que o SQLite aceita
+
+
+def _ordem(ordens: dict, nome) -> tuple:
+    if nome is None:
+        nome = "padrao"
+    try:
+        return ordens[nome]
+    except (KeyError, TypeError):
+        raise ValueError(f"Ordem desconhecida: {nome!r}. Use uma de: {', '.join(ordens)}.") from None
+
+
+def _id_exato(valor, nome: str) -> int:
+    """Filtro por id (RN28): igualdade exata, só inteiro positivo."""
+    if isinstance(valor, bool) or not isinstance(valor, int) or not 0 < valor <= _ID_MAXIMO:
+        raise ValueError(f"{nome} deve ser um inteiro positivo.")
+    return valor
+
+
+def read_participantes(limit: int = 100, offset: int = 0, busca: str | None = None,
+                       id_participante: int | None = None, ordem: str = "padrao") -> list[dict]:
+    """`busca` filtra por trecho do nome ou do documento (LIKE). `id_participante` filtra por igualdade exata e
+    combina (E) com `busca`. `ordem`: "padrao" (id crescente) ou "recentes" (id decrescente)."""
+    consulta = select(Participante).order_by(*_ordem(ORDENS_PARTICIPANTE, ordem))
+    if id_participante is not None:
+        consulta = consulta.where(Participante.id_participante == _id_exato(id_participante, "id_participante"))
     if busca:
         trecho = f"%{busca}%"
         consulta = consulta.where(or_(Participante.nome.like(trecho),
                                       Participante.documento.like(trecho)))
+    consulta = consulta.limit(limit).offset(offset)
     with _sessao() as sessao:
         return [_participante(p) for p in sessao.scalars(consulta)]
 
 
 def update_participante(id_participante: int, nome: str | None = None, documento: str | None = None) -> bool:
+    """None = não alterar. Nome e documento, se informados, não podem ser vazios (RN07). A correção se propaga a todas
+    as notas do participante: o trigger do outbox gera o evento de cada uma."""
+    if nome is not None:
+        nome = _exigir_texto(nome, ("nome",), "o nome do participante")
+    if documento is not None:
+        documento = _exigir_texto(documento, ("documento",), "o documento do participante")
     with _sessao() as sessao:
-        return _atualizar(sessao, Participante, id_participante,
-                          {"nome": nome, "documento": documento})
+        participante = sessao.get(Participante, id_participante)
+        if participante is None:
+            return False
+        if nome is not None:
+            participante.nome = nome
+        if documento is not None:
+            participante.documento = documento
+        return True
 
 
-# [E2 T4.2 RN04 CA05] Só o DESKTOP exclui participante e produto: a API REST não deve expor esse caminho. Hoje a
-# recusa vem do SQLite (FK) como ErroIntegridade e o desktop mostra uma frase genérica. A T3.2 pede "explicar a recusa":
-# ANTES de excluir, conte as notas que usam o registro (id_vendedor/id_comprador = id; para produto, item_nota.id_produto) e
-# levante ErroRegra("Participante 12 é vendedor ou comprador de 3 nota(s); exclua ou altere essas notas antes.").
-# SEM REF-A para esta mensagem (o REF-A mantém a frase genérica). A FK continua como rede de segurança.
-# Registros sem uso (nenhuma nota) PODEM ser excluídos; não os apague automaticamente nunca (RN04: "são mantidos").
+# [RN04 CA05] Só o DESKTOP exclui participante e produto (a API REST não expõe este caminho). Participante usado em
+# nota (como vendedor ou comprador) é recusado com a contagem de notas; sem uso, pode ser excluído. Nunca apagamos
+# registros sem uso por conta própria (RN04: "são mantidos"). A chave estrangeira continua como rede de segurança.
 def delete_participante(id_participante: int) -> bool:
-    """ErroIntegridade se ainda for vendedor/comprador de alguma nota."""
+    """ErroRegra (é ErroIntegridade) se ainda for vendedor/comprador de alguma nota."""
     with _sessao() as sessao:
-        return _excluir(sessao, Participante, id_participante)
+        participante = sessao.get(Participante, id_participante)
+        if participante is None:
+            return False
+        usos = sessao.scalar(select(func.count()).select_from(NotaFiscal).where(
+            or_(NotaFiscal.id_vendedor == id_participante, NotaFiscal.id_comprador == id_participante)))
+        if usos:
+            raise ErroRegra(f"Participante {id_participante} é vendedor ou comprador de {usos} nota(s); "
+                            "exclua ou altere essas notas antes.", ("id_participante",))
+        sessao.delete(participante)
+        return True
 
 
-# [E2 T4.2 RN07] MUDANÇA DE REGRA: aqui o nome do produto é opcional (`str | None`); na entrega 2 NOME E UNIDADE são
-# obrigatórios e só o GTIN é opcional. REF-A: `_novo_produto` com `_exigir_texto` nos dois. Efeitos em cascata:
-#   * desktop `CADASTROS["produto"]`: o Campo("nome_produto") deixa de ser `opcional=True`;
-#   * `tests/test_persistencia.py::test_produto_opcionais_aceitam_none` passa a exigir ErroRegra para nome vazio.
-# Dados antigos com nome nulo continuam existindo no SQLite; a regra vale para o que for criado/alterado daqui em diante.
-def create_produto(nome_produto: str | None, gtin: str | None, unidade: str) -> int:
+# ---------------------------------------------------------------------------
+# Produto
+# ---------------------------------------------------------------------------
+def _novo_produto(sessao, nome_produto, gtin, unidade, campo=()) -> int:
+    """Cria o produto NA SESSÃO recebida. RN07: nome e unidade obrigatórios; só o GTIN é opcional."""
+    campo = tuple(campo)
+    produto = Produto(
+        nome_produto=_exigir_texto(nome_produto, (*campo, "nome_produto"), "o nome do produto"),
+        gtin=_texto_opcional(gtin),
+        unidade=_exigir_texto(unidade, (*campo, "unidade"), "a unidade do produto"))
+    sessao.add(produto)
+    sessao.flush()
+    return produto.id_produto
+
+
+def create_produto(nome_produto: str, gtin: str | None, unidade: str) -> int:
+    """Nome e unidade obrigatórios (RN07); `gtin` opcional (None ou vazio = sem GTIN)."""
     with _sessao() as sessao:
-        produto = Produto(nome_produto=nome_produto, gtin=gtin, unidade=unidade)
-        sessao.add(produto)
-        sessao.flush()
-        return produto.id_produto
+        return _novo_produto(sessao, nome_produto, gtin, unidade)
 
 
-# [E2 T4.2 RN02 · REF-A orm.py linhas 252 a 273] Acrescente aqui `parecidos_participante(documento, limite=5)` e
-# `parecidos_produto(gtin, limite=5)`: devolvem os cadastros com o MESMO documento/GTIN comparando SÓ OS DÍGITOS
-# ("21.667.453/0001-46" == "21667453000146"). É consulta pura (não altera nada). A tela do /crud usa para mostrar
-# "já existe o id X: usar este?" (fluxo "Inserir", passo 3). ARMADILHA: não compare com SQL `=` (as máscaras variam);
-# o REF-A filtra em Python depois de `select`, aceitável para 33 mil participantes. Ignore GTIN/documento vazio (devolva []).
 def read_produto(id_produto: int) -> dict | None:
     with _sessao() as sessao:
         return _produto(sessao.get(Produto, id_produto))
 
 
-# [E2 T4.4 RN27 RN28 · SEM REF-A] Igual a `read_participantes`: acrescentar `id_produto=None` (igualdade exata) e
-# `ordem="padrao"|"recentes"` (id crescente | id decrescente), aplicados antes de limit/offset.
-def read_produtos(limit: int = 100, offset: int = 0, busca: str | None = None) -> list[dict]:
-    """`busca` filtra por trecho do nome_produto ou do gtin (LIKE)."""
-    consulta = select(Produto).order_by(Produto.id_produto).limit(limit).offset(offset)
+def read_produtos(limit: int = 100, offset: int = 0, busca: str | None = None,
+                  id_produto: int | None = None, ordem: str = "padrao") -> list[dict]:
+    """`busca` filtra por trecho do nome_produto ou do gtin (LIKE). `id_produto` filtra por igualdade exata e combina
+    (E) com `busca`. `ordem`: "padrao" (id crescente) ou "recentes" (id decrescente)."""
+    consulta = select(Produto).order_by(*_ordem(ORDENS_PRODUTO, ordem))
+    if id_produto is not None:
+        consulta = consulta.where(Produto.id_produto == _id_exato(id_produto, "id_produto"))
     if busca:
         trecho = f"%{busca}%"
         consulta = consulta.where(or_(Produto.nome_produto.like(trecho), Produto.gtin.like(trecho)))
+    consulta = consulta.limit(limit).offset(offset)
     with _sessao() as sessao:
         return [_produto(p) for p in sessao.scalars(consulta)]
 
 
-# [E2 T4.2 RN07] Se `nome_produto` ou `unidade` vierem preenchidos, não podem ser vazios (ErroRegra). `gtin=""` limpa o GTIN.
 def update_produto(id_produto: int, nome_produto: str | None = None, gtin: str | None = None,
                    unidade: str | None = None) -> bool:
-    """None = não alterar (não dá para limpar gtin/nome por aqui)."""
+    """None = não alterar. Nome e unidade, se informados, não podem ser vazios (RN07). `gtin=""` LIMPA o GTIN."""
+    if nome_produto is not None:
+        nome_produto = _exigir_texto(nome_produto, ("nome_produto",), "o nome do produto")
+    if unidade is not None:
+        unidade = _exigir_texto(unidade, ("unidade",), "a unidade do produto")
     with _sessao() as sessao:
-        return _atualizar(sessao, Produto, id_produto,
-                          {"nome_produto": nome_produto, "gtin": gtin, "unidade": unidade})
+        produto = sessao.get(Produto, id_produto)
+        if produto is None:
+            return False
+        if nome_produto is not None:
+            produto.nome_produto = nome_produto
+        if gtin is not None:
+            produto.gtin = _texto_opcional(gtin)
+        if unidade is not None:
+            produto.unidade = unidade
+        return True
 
 
-# [E2 T4.2 RN04 CA05] Mesma regra de `delete_participante`: recusa com mensagem que diga em quantas notas o produto aparece.
+# [RN04 CA05] Mesma regra de `delete_participante`: produto em algum item de nota é recusado, dizendo em quantas notas.
 def delete_produto(id_produto: int) -> bool:
-    """ErroIntegridade se o produto estiver em algum item de nota."""
+    """ErroRegra (é ErroIntegridade) se o produto estiver em algum item de nota."""
     with _sessao() as sessao:
-        return _excluir(sessao, Produto, id_produto)
+        produto = sessao.get(Produto, id_produto)
+        if produto is None:
+            return False
+        usos = sessao.scalar(select(func.count(func.distinct(ItemNota.id_nota))).where(
+            ItemNota.id_produto == id_produto))
+        if usos:
+            raise ErroRegra(f"Produto {id_produto} aparece em {usos} nota(s); "
+                            "exclua ou altere essas notas antes.", ("id_produto",))
+        sessao.delete(produto)
+        return True
 
 
-# [E2 T4.1 T4.2 RN01 RN02 RN03 RN07 RN08 · ANTES DE ESCREVER create_nota_fiscal, leia REF-A orm.py linhas 110 a 366]
-# Peças que o REF-A acrescenta (copie e adapte; cada uma é pequena):
-#   _decimal / calcular_total_item(quantidade, valor_unitario, campo=())
-#         quantidade > 0, valor unitário >= 0; Decimal, nunca float; `quantize(Decimal("0.01"), ROUND_HALF_UP)`.
-#         CA06: 3 x 10,555 = 31,665 -> 31,67 (com float daria 31,66). Número inválido = ErroRegra com `campo`.
-#   _recalcular_total(sessao, id_nota)       nota.valor_total = soma dos totais dos itens (Decimal), depois do flush.
-#   _resolver_participante(sessao, papel, id, dados)   id existente OU dados de um novo, nunca os dois, nunca nenhum.
-#   _resolver_itens(sessao, itens)           lista não vazia; id_produto OU produto novo; produto repetido = recusado (RN03).
-#   _gravar_itens(sessao, id_nota, resolvidos)  deixa os item_nota EXATAMENTE como `resolvidos` (apaga os que saíram: RN06).
-# ARMADILHA 1: use SEMPRE a mesma sessão em todas essas etapas e só faça commit no fim (`_sessao()` já faz). Se criar
-# participante ou produto numa sessão e a nota em outra, uma falha deixa lixo no banco (CA03).
-# ARMADILHA 2: `sessao.flush()` antes de ler `id` gerado; o SQLite é quem gera os ids (RN10).
-# ARMADILHA 3: cada `INSERT/UPDATE/DELETE` aqui dispara triggers do outbox; é normal gerar várias linhas por nota
-# (`outbox.agrupar_por_nota` as junta num evento só).
-_CAMPOS_ITEM = ("id_produto", "quantidade", "valor_unitario", "valor_total")
+# ---------------------------------------------------------------------------
+# Cadastros parecidos (RN02, fluxo "Inserir", passo 3): consulta pura, não altera nada
+# ---------------------------------------------------------------------------
+def _digitos(texto) -> str:
+    return "".join(c for c in str(texto) if c.isascii() and c.isdigit())
 
 
-# [E2 T4.2 RN01 RN02 RN08 RN09 RN10 CA01 CA03 · ASSINATURA NOVA] Hoje: (data_emissao, valor_total, id_vendedor, id_comprador, itens).
-# Na entrega 2, igual ao REF-A:
-#     create_nota_fiscal(data_emissao, id_vendedor=None, id_comprador=None, itens=None, *, vendedor=None, comprador=None) -> int
-#   * SEM `valor_total` (calculado). Item = {id_produto | produto: {nome_produto, gtin, unidade}, quantidade, valor_unitario}.
-#   * Recusar (ErroRegra): data vazia; sem vendedor ou comprador; itens vazios; item com campo extra (inclusive `valor_total`: RN09).
-#   * Vendedor e comprador podem ser o MESMO id (RN01): não valide "diferentes".
-#   * Nunca aceita id de NOTA: o usuário não informa (RN10); o `id_nota` vem do SQLite.
-#   * Tudo dentro de UM `with _sessao()`: participantes novos, produtos novos, nota, itens e total.
-def create_nota_fiscal(data_emissao: str, valor_total: float, id_vendedor: int, id_comprador: int,
-                       itens: list[dict] | None = None) -> int:
-    """Cria a nota e seus itens na MESMA transação (tudo ou nada). data_emissao = 'AAAA-MM-DD'.
-    Cada item: {id_produto, quantidade, valor_unitario, valor_total}."""
-    itens = itens or []
-    for item in itens:
-        faltando = [c for c in _CAMPOS_ITEM if c not in item]
-        if faltando:
-            raise ValueError(f"Item sem os campos: {', '.join(faltando)}")
+def parecidos_participante(documento: str, limite: int = 5) -> list[dict]:
+    """Participantes com o MESMO documento, comparando só os dígitos ("21.667.453/0001-46" == "21667453000146").
+    Documento sem dígitos = []. A tela usa para oferecer "já existe o id X: usar este?"."""
+    alvo = _digitos(documento) if documento is not None else ""
+    if not alvo or limite <= 0:
+        return []
+    achados = []
     with _sessao() as sessao:
-        nota = NotaFiscal(data_emissao=_data(data_emissao), valor_total=valor_total,
-                          id_vendedor=id_vendedor, id_comprador=id_comprador)
+        linhas = sessao.execute(select(Participante.id_participante, Participante.nome, Participante.documento)
+                                .order_by(Participante.id_participante))
+        for id_participante, nome, doc in linhas:
+            if _digitos(doc) == alvo:
+                achados.append({"id_participante": id_participante, "nome": nome, "documento": doc})
+                if len(achados) >= limite:
+                    break
+    return achados
+
+
+def parecidos_produto(gtin: str, limite: int = 5) -> list[dict]:
+    """Produtos com o MESMO GTIN, comparando só os dígitos. GTIN sem dígitos = []."""
+    alvo = _digitos(gtin) if gtin is not None else ""
+    if not alvo or limite <= 0:
+        return []
+    achados = []
+    with _sessao() as sessao:
+        linhas = sessao.execute(select(Produto.id_produto, Produto.nome_produto, Produto.gtin, Produto.unidade)
+                                .where(Produto.gtin.is_not(None)).order_by(Produto.id_produto))
+        for id_produto, nome, codigo, unidade in linhas:
+            if _digitos(codigo) == alvo:
+                achados.append({"id_produto": id_produto, "nome_produto": nome, "gtin": codigo,
+                                "unidade": unidade})
+                if len(achados) >= limite:
+                    break
+    return achados
+
+
+# ---------------------------------------------------------------------------
+# Nota fiscal completa numa transação (T4.2, RN01 a RN08)
+# ---------------------------------------------------------------------------
+# `campo` dos erros (para a API montar o `loc` do 422 e o /crud sublinhar o campo certo: CA02):
+#   ("data_emissao",) · ("id_vendedor",) / ("id_comprador",) para id inexistente ou inválido ·
+#   ("vendedor",) / ("comprador",) quando faltam os dois (id e dados) ou vêm os dois · ("vendedor", "nome") para dados novos ·
+#   ("itens",) lista vazia/último item · ("itens", i, "id_produto") · ("itens", i, "produto", "nome_produto") ·
+#   ("itens", i, "quantidade") · ("itens", i, "valor_unitario") · ("itens", i, "valor_total") campo proibido (RN09).
+_CAMPOS_ITEM = ("id_produto", "produto", "quantidade", "valor_unitario")
+_CAMPOS_PARTICIPANTE_NOVO = ("nome", "documento")
+_CAMPOS_PRODUTO_NOVO = ("nome_produto", "gtin", "unidade")
+
+
+def _dados_novos(dados, permitidos: tuple, campo: tuple, rotulo: str) -> dict:
+    """Valida o dicionário de um cadastro novo: tem de ser dict e só pode ter os campos do cadastro."""
+    if not isinstance(dados, dict):
+        raise ErroRegra(f"Os dados {rotulo} devem ser um objeto.", campo)
+    for chave in dados:
+        if chave not in permitidos:
+            raise ErroRegra(f"Campo não aceito {rotulo}: {chave}.", (*campo, chave))
+    return dados
+
+
+def _id_existente(sessao, modelo, valor, campo: tuple, rotulo: str) -> int:
+    """Id informado pelo usuário: inteiro positivo que EXISTE (CA02: recusa com indicação do campo)."""
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor <= 0:
+        raise ErroRegra(f"O id {rotulo} deve ser um inteiro positivo.", campo)
+    if sessao.get(modelo, valor) is None:
+        raise ErroRegra(f"Não existe {rotulo} com o id {valor}.", campo)
+    return valor
+
+
+def _resolver_participante(sessao, papel: str, id_participante, dados) -> int:
+    """Id existente OU dados de um novo participante (criado nesta sessão), nunca os dois, nunca nenhum."""
+    if id_participante is not None and dados is not None:
+        raise ErroRegra(f"Informe o id do {papel} ou os dados de um novo, não os dois.", (papel,))
+    if id_participante is None and dados is None:
+        raise ErroRegra(f"Informe o {papel}: um id existente ou os dados de um novo participante.", (papel,))
+    if id_participante is not None:
+        return _id_existente(sessao, Participante, id_participante, (f"id_{papel}",), f"participante ({papel})")
+    dados = _dados_novos(dados, _CAMPOS_PARTICIPANTE_NOVO, (papel,), f"do {papel}")
+    return _novo_participante(sessao, dados.get("nome"), dados.get("documento"), (papel,))
+
+
+def _resolver_itens(sessao, itens) -> list[dict]:
+    """Valida e resolve a lista de itens: [{id_produto, quantidade, valor_unitario, total}] (RN01, RN03, RN07, RN08, RN09).
+
+    Cada item traz `id_produto` OU `produto` (dados de um novo, criado nesta sessão), `quantidade` e `valor_unitario`.
+    `valor_total` (ou qualquer campo fora da lista) é recusado: o total é calculado aqui. Produto repetido = recusado.
+    """
+    if not isinstance(itens, (list, tuple)) or not itens:
+        raise ErroRegra("A nota precisa de pelo menos 1 item.", ("itens",))
+    resolvidos, vistos = [], set()
+    for posicao, item in enumerate(itens):
+        campo = ("itens", posicao)
+        if not isinstance(item, dict):
+            raise ErroRegra("Cada item deve ser um objeto.", campo)
+        for chave in item:
+            if chave == "valor_total":
+                raise ErroRegra("O valor total do item é calculado pelo sistema e não pode ser informado.",
+                                (*campo, chave))
+            if chave not in _CAMPOS_ITEM:
+                raise ErroRegra(f"Campo não aceito no item: {chave}.", (*campo, chave))
+        total = calcular_total_item(item.get("quantidade"), item.get("valor_unitario"), campo)
+        id_produto, novo = item.get("id_produto"), item.get("produto")
+        if id_produto is not None and novo is not None:
+            raise ErroRegra("Informe o id do produto ou os dados de um novo, não os dois.", (*campo, "id_produto"))
+        if id_produto is None and novo is None:
+            raise ErroRegra("Informe o produto do item: um id existente ou os dados de um novo produto.",
+                            (*campo, "id_produto"))
+        if id_produto is not None:
+            id_produto = _id_existente(sessao, Produto, id_produto, (*campo, "id_produto"), "produto")
+        else:
+            novo = _dados_novos(novo, _CAMPOS_PRODUTO_NOVO, (*campo, "produto"), "do produto")
+            id_produto = _novo_produto(sessao, novo.get("nome_produto"), novo.get("gtin"), novo.get("unidade"),
+                                       (*campo, "produto"))
+        if id_produto in vistos:
+            raise ErroRegra(f"O produto {id_produto} aparece mais de uma vez na nota.", (*campo, "id_produto"))
+        vistos.add(id_produto)
+        resolvidos.append({"id_produto": id_produto, "quantidade": _numero_texto(item["quantidade"]),
+                           "valor_unitario": _numero_texto(item["valor_unitario"]), "total": total})
+    return resolvidos
+
+
+def _gravar_itens(sessao, id_nota: int, resolvidos: list[dict]) -> None:
+    """Deixa os item_nota da nota EXATAMENTE como `resolvidos`: insere os novos, atualiza os que mudaram e APAGA os que
+    saíram (RN06). Participantes e produtos nunca são apagados aqui (RN05/RN06)."""
+    atuais = {i.id_produto: i for i in sessao.scalars(select(ItemNota).where(ItemNota.id_nota == id_nota))}
+    for r in resolvidos:
+        item = atuais.pop(r["id_produto"], None)
+        if item is None:
+            sessao.add(ItemNota(id_nota=id_nota, id_produto=r["id_produto"], quantidade=r["quantidade"],
+                                valor_unitario=r["valor_unitario"], valor_total=float(r["total"])))
+        else:
+            item.quantidade = r["quantidade"]
+            item.valor_unitario = r["valor_unitario"]
+            item.valor_total = float(r["total"])
+    for sobra in atuais.values():
+        sessao.delete(sobra)
+    sessao.flush()
+
+
+# [RN01 RN02 RN08 RN09 RN10 CA01 CA03] Tudo dentro de UM `with _sessao()`: participantes novos, produtos novos, nota,
+# itens e total. Qualquer falha (inclusive de banco) desfaz TUDO: nenhum participante, produto ou nota sobra. O id da
+# nota vem do SQLite (RN10); a função não aceita id de nota. Vendedor e comprador podem ser o MESMO (RN01).
+def create_nota_fiscal(data_emissao: str | date, id_vendedor: int | None = None, id_comprador: int | None = None,
+                       itens: list[dict] | None = None, *, vendedor: dict | None = None,
+                       comprador: dict | None = None) -> int:
+    """Cria a nota completa (tudo ou nada) e devolve o `id_nota` gerado pelo SQLite.
+
+    * `id_vendedor`/`id_comprador`: id de participante existente; OU `vendedor`/`comprador` = {nome, documento} de um
+      participante novo (criado na mesma transação). Nunca os dois, nunca nenhum.
+    * `itens` (mínimo 1): {id_produto | produto: {nome_produto, gtin, unidade}, quantidade, valor_unitario}.
+    * O total do item e o da nota são calculados (RN08); informar `valor_total` é recusado (RN09).
+    Violação de regra = ErroRegra com `campo`.
+    """
+    with _sessao() as sessao:
+        data = _exigir_data(data_emissao)
+        id_vend = _resolver_participante(sessao, "vendedor", id_vendedor, vendedor)
+        id_comp = _resolver_participante(sessao, "comprador", id_comprador, comprador)
+        resolvidos = _resolver_itens(sessao, itens)
+        nota = NotaFiscal(data_emissao=data, valor_total=_somar(r["total"] for r in resolvidos),
+                          id_vendedor=id_vend, id_comprador=id_comp)
         sessao.add(nota)
         sessao.flush()
         id_nota = nota.id_nota
-        sessao.add_all(
-            ItemNota(id_nota=id_nota, id_produto=item["id_produto"],
-                     quantidade=str(item["quantidade"]), valor_unitario=str(item["valor_unitario"]),
-                     valor_total=item["valor_total"])
-            for item in itens)
-        sessao.flush()
+        _gravar_itens(sessao, id_nota, resolvidos)
         return id_nota
 
 
@@ -349,43 +629,55 @@ def read_nota_fiscal_completa(id_nota: int) -> dict | None:
         }
 
 
-# [E2 T4.4 RN27 RN28 · SEM REF-A] Acrescentar `id_nota=None` (igualdade exata, combina por E com as datas) e `ordem`:
-#     "padrao"        ORDER BY data_emissao, id_nota          (como hoje; é o que a aba abre mostrando: CA21)
-#     "data_recente"  ORDER BY data_emissao DESC, id_nota DESC
-#     "id_recente"    ORDER BY id_nota DESC
-# O `order_by` fica antes de `.limit().offset()`. Use um dicionário {nome: tuple_de_colunas} em vez de `if/elif` solto, e
-# levante ValueError para nome desconhecido. A coluna `data_emissao` é Date: a ordenação é correta como data, não como texto.
 def read_notas_fiscais(limit: int = 100, offset: int = 0, data_inicial: str | None = None,
-                       data_final: str | None = None) -> list[dict]:
-    """Datas 'AAAA-MM-DD' inclusivas; None = sem limite naquele lado. Não traz os itens."""
-    consulta = (select(NotaFiscal).order_by(NotaFiscal.data_emissao, NotaFiscal.id_nota)
-                .limit(limit).offset(offset))
+                       data_final: str | None = None, id_nota: int | None = None,
+                       ordem: str = "padrao") -> list[dict]:
+    """Datas 'AAAA-MM-DD' inclusivas; None = sem limite naquele lado. Não traz os itens.
+
+    `id_nota` filtra por igualdade exata e combina (E) com as datas. `ordem` (aplicada antes de limit/offset):
+    "padrao" = data e id crescentes (como sempre foi), "data_recente" = data e id decrescentes,
+    "id_recente" = id decrescente."""
+    consulta = select(NotaFiscal).order_by(*_ordem(ORDENS_NOTA, ordem))
+    if id_nota is not None:
+        consulta = consulta.where(NotaFiscal.id_nota == _id_exato(id_nota, "id_nota"))
     if data_inicial is not None:
         consulta = consulta.where(NotaFiscal.data_emissao >= _data(data_inicial))
     if data_final is not None:
         consulta = consulta.where(NotaFiscal.data_emissao <= _data(data_final))
+    consulta = consulta.limit(limit).offset(offset)
     with _sessao() as sessao:
         return [_nota(n) for n in sessao.scalars(consulta)]
 
 
-# [E2 T4.2 RN01 RN02 RN06 RN08 · ASSINATURA NOVA] Igual ao REF-A:
-#     update_nota_fiscal(id_nota, data_emissao=None, id_vendedor=None, id_comprador=None, itens=None, *, vendedor=None, comprador=None)
-#   * None = não alterar. `itens`, se informado, é a lista COMPLETA desejada (mínimo 1); o que ficar de fora tem o
-#     `item_nota` apagado (RN06) e o total é recalculado. Participantes e produtos NUNCA são apagados aqui (RN05/RN06).
-#   * Trocar vendedor/comprador = só trocar o id (por id existente ou por cadastro novo na mesma transação).
-#   * Corrigir NOME, DOCUMENTO ou GTIN é outra operação (`update_participante`/`update_produto`, pelo desktop) e se
-#     propaga sozinha a todas as notas: os triggers `trg_outbox_part_upd` e `trg_outbox_prod_upd` geram o evento de cada nota.
-def update_nota_fiscal(id_nota: int, data_emissao: str | None = None, valor_total: float | None = None,
-                       id_vendedor: int | None = None, id_comprador: int | None = None) -> bool:
+# [RN01 RN02 RN06 RN08] `None` = não alterar. `itens`, se informado, é a lista COMPLETA desejada (mínimo 1): o que ficar
+# de fora tem o `item_nota` apagado (RN06) e o total é recalculado. Participantes e produtos NUNCA são apagados aqui
+# (RN05/RN06). Trocar vendedor/comprador = trocar o id (existente) ou criar um cadastro novo na mesma transação.
+# Corrigir NOME, DOCUMENTO ou GTIN é outra operação (`update_participante`/`update_produto`, pelo desktop) e se propaga
+# sozinha a todas as notas: os triggers `trg_outbox_part_upd` e `trg_outbox_prod_upd` geram o evento de cada nota.
+def update_nota_fiscal(id_nota: int, data_emissao: str | date | None = None, id_vendedor: int | None = None,
+                       id_comprador: int | None = None, itens: list[dict] | None = None, *,
+                       vendedor: dict | None = None, comprador: dict | None = None) -> bool:
+    """Altera a nota (tudo ou nada). False se a nota não existe. Não há `valor_total` para informar: com `itens`, o total
+    é recalculado (RN08). Mesmas regras e mesmo formato de `itens`/`vendedor`/`comprador` de `create_nota_fiscal`."""
     with _sessao() as sessao:
-        return _atualizar(sessao, NotaFiscal, id_nota, {
-            "data_emissao": _data(data_emissao), "valor_total": valor_total,
-            "id_vendedor": id_vendedor, "id_comprador": id_comprador})
+        nota = sessao.get(NotaFiscal, id_nota)
+        if nota is None:
+            return False
+        if data_emissao is not None:
+            nota.data_emissao = _exigir_data(data_emissao)
+        if id_vendedor is not None or vendedor is not None:
+            nota.id_vendedor = _resolver_participante(sessao, "vendedor", id_vendedor, vendedor)
+        if id_comprador is not None or comprador is not None:
+            nota.id_comprador = _resolver_participante(sessao, "comprador", id_comprador, comprador)
+        if itens is not None:
+            _gravar_itens(sessao, id_nota, _resolver_itens(sessao, itens))
+            _recalcular_total(sessao, id_nota)
+        return True
 
 
-# [E2 T4.2 RN05] Apaga a nota e seus `item_nota` (cascata do relacionamento `NotaFiscal.itens`); participantes e produtos ficam.
+# [RN05] Apaga a nota e seus `item_nota` (cascata do relacionamento `NotaFiscal.itens`); participantes e produtos ficam.
 # A regra "não excluir o último item" (RN03) vale para `delete_item_nota`, NÃO para esta função: a cascata usa
-# `sessao.delete(nota)` e não passa por lá. Mantenha assim. Efeito no outbox: N linhas de item + 1 linha `nota.excluida`;
+# `sessao.delete(nota)` e não passa por lá. Efeito no outbox: N linhas de item + 1 linha `nota.excluida`;
 # `agrupar_por_nota` dá prioridade à exclusão quando ela é a última (CA08).
 def delete_nota_fiscal(id_nota: int) -> bool:
     """Apaga os itens e depois a nota, na mesma transação."""
@@ -393,16 +685,22 @@ def delete_nota_fiscal(id_nota: int) -> bool:
         return _excluir(sessao, NotaFiscal, id_nota)
 
 
-# [E2 T4.1 RN03 RN08 · ASSINATURA NOVA] Sem o parâmetro `valor_total` (REF-A: create_item_nota(id_nota, id_produto,
-# quantidade, valor_unitario)). Calcule com `calcular_total_item` e chame `_recalcular_total` na mesma sessão.
-# Isto também FECHA a lacuna conhecida do README ("None" virando o texto "None"): `calcular_total_item` recusa None/vazio com
-# ErroRegra antes de gravar. Os 2 testes `xfail(strict=True)` de tests/test_persistencia.py passarão a FALHAR por
-# "XPASS(strict)": é o sinal para REMOVER o `xfail` (ver o comentário lá).
-def create_item_nota(id_nota: int, id_produto: int, quantidade: str, valor_unitario: str,
-                     valor_total: float) -> None:
+# [RN03 RN08] Sem `valor_total`: o total do item é calculado e o da nota é recalculado na mesma transação.
+# `quantidade`/`valor_unitario` None, vazios ou não numéricos são recusados (ErroRegra) ANTES de gravar: o `None`
+# nunca mais vira o texto "None".
+def create_item_nota(id_nota: int, id_produto: int, quantidade: str, valor_unitario: str) -> None:
+    """Acrescenta um item a uma nota existente. Produto repetido na nota é recusado (RN03)."""
     with _sessao() as sessao:
-        sessao.add(ItemNota(id_nota=id_nota, id_produto=id_produto, quantidade=str(quantidade),
-                            valor_unitario=str(valor_unitario), valor_total=valor_total))
+        total = calcular_total_item(quantidade, valor_unitario)
+        if sessao.get(NotaFiscal, id_nota) is None:
+            raise ErroRegra(f"Não existe nota com o id {id_nota}.", ("id_nota",))
+        if sessao.get(Produto, id_produto) is None:
+            raise ErroRegra(f"Não existe produto com o id {id_produto}.", ("id_produto",))
+        if sessao.get(ItemNota, (id_nota, id_produto)) is not None:
+            raise ErroRegra(f"O produto {id_produto} já está na nota {id_nota}.", ("id_produto",))
+        sessao.add(ItemNota(id_nota=id_nota, id_produto=id_produto, quantidade=_numero_texto(quantidade),
+                            valor_unitario=_numero_texto(valor_unitario), valor_total=float(total)))
+        _recalcular_total(sessao, id_nota)
 
 
 def read_item_nota(id_nota: int, id_produto: int) -> dict | None:
@@ -410,29 +708,47 @@ def read_item_nota(id_nota: int, id_produto: int) -> dict | None:
         return _item(sessao.get(ItemNota, (id_nota, id_produto)))
 
 
-# [E2 T4.4 RN28 · SEM REF-A] Acrescentar `id_produto=None` (igualdade exata, combina por E com `id_nota`). Itens de nota NÃO ganham
-# ordenação (RN27: "Itens de nota não mudam"; confirmar se o botão de ordem entra, a proposta é não).
-def read_itens_nota(id_nota: int | None = None, limit: int = 500, offset: int = 0) -> list[dict]:
-    """id_nota=None devolve itens de todas as notas."""
+def read_itens_nota(id_nota: int | None = None, limit: int = 500, offset: int = 0,
+                    id_produto: int | None = None) -> list[dict]:
+    """id_nota=None devolve itens de todas as notas. `id_produto` filtra por igualdade exata e combina (E) com
+    `id_nota`. Itens de nota não têm ordenação escolhível (RN27): sempre por id_nota e id_produto."""
     consulta = select(ItemNota).order_by(ItemNota.id_nota, ItemNota.id_produto).limit(limit).offset(offset)
     if id_nota is not None:
         consulta = consulta.where(ItemNota.id_nota == id_nota)
+    if id_produto is not None:
+        consulta = consulta.where(ItemNota.id_produto == _id_exato(id_produto, "id_produto"))
     with _sessao() as sessao:
         return [_item(i) for i in sessao.scalars(consulta)]
 
 
-# [E2 T4.1 RN08] Sem `valor_total` no parâmetro. Quantidade/valor None = manter o atual; recalcule o total do item com os
-# valores finais e depois o total da nota (REF-A: update_item_nota).
+# [RN08] Sem `valor_total`. Quantidade/valor None = manter o atual; o total do item é recalculado com os valores finais
+# e depois o total da nota, na mesma transação.
 def update_item_nota(id_nota: int, id_produto: int, quantidade: str | None = None,
-                     valor_unitario: str | None = None, valor_total: float | None = None) -> bool:
+                     valor_unitario: str | None = None) -> bool:
     with _sessao() as sessao:
-        return _atualizar(sessao, ItemNota, (id_nota, id_produto), {
-            "quantidade": _texto(quantidade), "valor_unitario": _texto(valor_unitario),
-            "valor_total": valor_total})
+        item = sessao.get(ItemNota, (id_nota, id_produto))
+        if item is None:
+            return False
+        nova_qtd = item.quantidade if quantidade is None else quantidade
+        novo_unitario = item.valor_unitario if valor_unitario is None else valor_unitario
+        total = calcular_total_item(nova_qtd, novo_unitario)
+        item.quantidade = _numero_texto(nova_qtd)
+        item.valor_unitario = _numero_texto(novo_unitario)
+        item.valor_total = float(total)
+        _recalcular_total(sessao, id_nota)
+        return True
 
 
-# [E2 T4.2 RN03 RN06 CA04] Contar os itens da nota ANTES de apagar; se for o último, ErroRegra("Não é possível excluir o
-# último item da nota. Exclua a nota inteira.", ("itens",)). Depois de apagar, recalcule o total da nota (REF-A).
+# [RN03 RN06 CA04] Conta os itens da nota ANTES de apagar: o último não pode sair (exclua a nota inteira). Depois de
+# apagar, o total da nota é recalculado.
 def delete_item_nota(id_nota: int, id_produto: int) -> bool:
     with _sessao() as sessao:
-        return _excluir(sessao, ItemNota, (id_nota, id_produto))
+        item = sessao.get(ItemNota, (id_nota, id_produto))
+        if item is None:
+            return False
+        restantes = sessao.scalar(select(func.count()).select_from(ItemNota).where(ItemNota.id_nota == id_nota))
+        if restantes <= 1:
+            raise ErroRegra("Não é possível excluir o último item da nota. Exclua a nota inteira.", ("itens",))
+        sessao.delete(item)
+        _recalcular_total(sessao, id_nota)
+        return True

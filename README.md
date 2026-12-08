@@ -1,7 +1,7 @@
 <!-- [E2 T2.3 · ATUALIZAR ESTE ARQUIVO NO FIM DA ENTREGA] Seções que ficam desatualizadas e o que fazer (REF-A tem o README parcialmente atualizado; confira o texto de lá):
        "3. Carga inicial" e "5. Sincronização contínua": deixam de ser passos manuais; o servidor cria a cópia local, a carga em massa e a integração. Remover `‑‑popular`, `‑‑instalar`, `‑‑sentido`, `‑‑normalizar`.
        "Integração entre os bancos": reescrever (SQLite é a única origem; sem normalização; estados; /integracao; `‑‑forcar`; carga em massa).
-       "Mapping do Elasticsearch": remover `origem` e `tipo_pessoa`.  "Estrutura do repositório": sai `normalizador.py`; entram `controle.py`, `api_integracao.py`, `integracao_web/`.
+       "Estrutura do repositório": sai `normalizador.py`; entram `controle.py`, `api_integracao.py`, `integracao_web/`.
        Tabela "Divisão por integrante": atualizar estado e pendências junto com o guia, na MESMA alteração (regra do AGENTS.md). -->
 # Auditoria de Notas Fiscais — Software para Persistência de Dados
 
@@ -195,7 +195,7 @@ python -m pytest
 - Nenhum teste grava em `database/db_relacional` nem no índice real: o relacional usa um SQLite em `tmp_path` e o Elasticsearch, um índice temporário apagado ao final.
 - Para rodar com o Elasticsearch ativo, suba o container (passo 2 de [Como rodar](#como-rodar)) e execute `python -m pytest tests/test_persistencia.py -v`. Sem ele, esses testes aparecem como **pulados**.
 - Para validar só o desktop em um SQLite temporário: `python -m pytest tests/test_desktop_mvc.py`.
-- Dois testes de `tests/test_persistencia.py` aparecem como `xfail`. Eles documentam uma lacuna conhecida do `orm.py` (`quantidade` e `valor_unitario` com `None` viram o texto `"None"` em vez de violar o `NOT NULL`) e passarão a falhar quando ela for corrigida, o que sinaliza que o `xfail` deve ser removido.
+- Dois testes de `tests/test_persistencia.py` aparecem como `xfail`. Eles documentam uma lacuna do `orm.py` (`quantidade` e `valor_unitario` com `None` viravam o texto `"None"`). O T4.1 fechou a lacuna: `calcular_total_item` recusa `None` com `ErroRegra`. Quando os testes forem adaptados aos contratos novos (T6.1), eles passarão a falhar por `XPASS(strict)`, o sinal de que o `xfail` deve ser removido.
 
 ## Problemas comuns
 
@@ -257,7 +257,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 | 1 | Deivison Oliveira da Silva | Banco SQLite e dados de demonstração | **Pronto** — carga reproduzível; entrega 2 (cópia local automática, WAL, tabelas de controle, conferência da base) implementada. Pendente: commit e `git status` do CA15. |
 | 2 | Mateus Almeida | Docker, carga inicial, servidor HTTP e documentação do mapping | **Pronto** |
 | 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** |
-| 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** |
+| 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** — entrega 2 (T4.1 a T4.4: totais calculados, nota completa em uma transação, ordem e filtro por id, mapping sem `origem` e `tipo_pessoa`) implementada em `orm.py` e `odm.py`. Pendente: adaptar os chamadores e os testes aos contratos novos (integrantes 3, 5, 6 e 7). |
 | 5 | Mateus Silva | API REST e página `/crud` | **Pronto** |
 | 6 | Mateus Almeida | Testes unitários: classes de domínio, repositórios ORM/ODM, integrador e busca | **Pronto**|
 | 7 | Moisés Ferreira | Normalização, sincronização bidirecional, outbox e mensageria | **Pronto** |
@@ -298,6 +298,8 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 #### Amanda Soares — Integrante 4 (ORM/ODM)
 - `e91ea25` (02/12), **integrante 4:** migrou `orm.py` para o SQLAlchemy (`SessionLocal`, commit/rollback por operação, `PRAGMA foreign_keys`, `ErroIntegridade`) e `odm.py` para o ODM (`NotaFiscalDoc`, `Search`, `Q`), mantendo nomes, parâmetros e retornos das funções.
 - **Pendência:** validar o `odm.py` com um Elasticsearch ativo.
+- 07/12 **entrega 2 (T4.1 a T4.4):** `orm.py` calcula os totais do item e da nota (RN08) e recusa `valor_total` e `None` no lugar de gravar o texto `"None"`; cria, altera e exclui a nota completa em uma única transação, com ids existentes ou cadastros novos, regras RN01 a RN07 em `ErroRegra` (com o `campo`) e consulta de cadastros parecidos; as listagens ganharam ordem (`ordem`) e filtro por id. `odm.py` não tem mais `origem` nem `tipo_pessoa`, exige `id_nota` e o texto só com dígitos também procura o `id_nota`.
+- **Validação (entrega 2):** verificações provisórias do ORM e do ODM passaram, inclusive sobre a base de 33.699 notas (o cálculo coincide com `conferir_base` nos 101.308 itens). `python -m pytest` ficou com falhas esperadas nos testes que ainda usam os contratos antigos. [Detalhes](docs/amanda-soares.md)
 - **Relatório:** [docs/amanda-soares.md](docs/amanda-soares.md)
 
 #### Mateus Silva — Integrante 5 (API REST e `/crud`)
@@ -333,20 +335,17 @@ O Git guarda o esquema e os registros de demonstração em `database/carga_inici
 
 Para reproduzir o processo original de geração de dados sintéticos, `database/scripts/popular_banco.py` ainda requer `resultado_distintos_limpo.json`, com a chave `valores_distintos`. Esse insumo está ausente do Git. O caminho de restauração a partir do SQL já contém os dados prontos e pode ser usado em qualquer cópia do projeto.
 
-<!-- [E2 T4.3 T2.3 RN20] Retirar `origem` (nota) e `tipo_pessoa` (participante) das tabelas e do exemplo de documento. -->
 ## Mapping do Elasticsearch (índice `notas_fiscais_auditoria`)
 
 Definido em `src/persistencia/odm.py` (`NotaFiscalDoc`, `ParticipanteDoc`, `ItemNotaDoc`). Um documento por nota fiscal, com `"dynamic": "strict"`.
 
 ```
-id_nota        keyword      (null se a nota nasceu no Elastic)
-origem         keyword      "relacional" | "elastico"
+id_nota        keyword      (sempre o id gerado pelo SQLite)
 data_emissao   date         yyyy-MM-dd
 valor_total    double
 vendedor       object  { id_participante: keyword,
                          nome: text[texto_sem_acento] + .keyword + .ngram,
-                         documento: keyword + .digitos + .ngram,
-                         tipo_pessoa: keyword }
+                         documento: keyword + .digitos + .ngram }
 comprador      object  (idem vendedor)
 itens          nested  { id_produto: keyword,
                          nome_produto: text[texto_sem_acento] + .keyword + .ngram,
@@ -358,6 +357,7 @@ itens          nested  { id_produto: keyword,
 - **Analyzers:** `texto_sem_acento` (standard + lowercase + asciifolding), `ngram_sem_acento` (ngram 3–4) e `ngram_digitos` (só dígitos + ngram 3–4).
 - **Normalizer** `digitos_norm` (só dígitos): por isso "CNPJ: 21.667.453/0001-46" e "21667453000146" casam entre si.
 - `vendedor` e `comprador` são `Object` (não `Nested`); valores monetários são `Double`; o nome original fica em `nome.keyword`.
+- Os campos `origem` e `tipo_pessoa` foram removidos (RN20). Um índice criado antes disso mantém o mapping antigo até ser recriado (apague o índice uma vez e deixe a carga recriá-lo).
 
 <!-- [E2 T2.3 RN17 RN19] Todo o texto desta seção descreve o desenho anterior (sentido inverso, `origem`, normalização, `bootstrap`). Reescreva a partir da especificação da entrega 2. -->
 ## Integração entre os bancos
