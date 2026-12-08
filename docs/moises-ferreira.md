@@ -43,3 +43,11 @@ A entrega do integrante 7 está **pronta**: normalização, sincronização nos 
 - **Script de iniciação.** O comportamento padrão de `python -m src.integracao.integrador` passou a ser o bootstrap seguro, que se recusa a rodar sobre um índice populado. Isso afeta `infra/iniciar.sh --popular`, que o integrante 2 precisa conhecer.
 
 [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#2-detalhamento-por-integrante)
+
+## Entrega 2 — Integração contínua (T7.1 a T7.11)
+
+- **08/12/2026 · base `5f06b13`** — Implementação portada da cópia finalizada para a `main`, no escopo do Integrante 7. O histórico acima registra as contribuições identificadas no Git. A cópia finalizada foi fornecida sem histórico Git.
+- O SQLite gera os eventos do outbox. O publicador e o consumidor mantêm o Elasticsearch atualizado via RabbitMQ. As falhas podem ser consultadas e reenviadas. A carga em massa usa o snapshot SQLite e fecha os eventos cobertos por ele.
+- O código mantém a restauração de `database/db_relacional` a partir de `database/carga_inicial.sql.gz`. A leitura de estado usa as tabelas já presentes na base da entrega 2.
+- Os testes em `tests/test_integracao.py` usam um Elasticsearch simulado e o `TestRabbitBroker`. A validação com serviços reais e a ligação das páginas ao middleware dependem das tarefas T6.3, T2.1, T2.2 e T5.3.
+- Os comandos para rodar a integração estão no [README](../README.md#como-rodar).

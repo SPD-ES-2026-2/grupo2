@@ -1,26 +1,30 @@
 """
-Testes do integrador (integrante 7): normalização, outbox, publicador, consumidor, sync inverso,
-bootstrap e reconciliação. NÃO precisam de Docker: usam um Elasticsearch simulado (FakeES, que
-reproduz o versionamento externo e a indisponibilidade) e o TestRabbitBroker do FastStream.
+Testes da integração contínua (integrante 7): outbox, estados, publicador/coordenador, consumidor,
+DLQ/falhas, reconciliação e `--forcar`. NÃO precisam de Docker: usam um Elasticsearch simulado
+(FakeES, com versionamento externo e indisponibilidade) e o TestRabbitBroker do FastStream.
 Rodar:  pytest tests/test_integracao.py -v
+
+Contrato: o SQLite é a única origem de escrita; o Elastic só recebe documentos pelo canal
+assíncrono, sem normalização; com a integração fora do ar ele é somente leitura.
 """
 import asyncio
+import json
 import sqlite3
+import threading
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 import pytest
-from elastic_transport import ApiResponseMeta, HttpHeaders, NodeConfig
+from elastic_transport import ApiResponseMeta, HttpHeaders, NodeConfig, ObjectApiResponse
 from elasticsearch import ApiError, BadRequestError, ConflictError, NotFoundError
 from elasticsearch import ConnectionError as ESConnectionError
 from faststream.rabbit import TestRabbitBroker
 
 from src import config
-from src.integracao import consumidor, integrador, outbox, publicador
 from src.integracao import config_mensageria as cm
+from src.integracao import carga_massa, consumidor, controle, integrador, outbox, publicador
 from src.integracao.eventos import EventoNota, TipoEvento
-from src.integracao.normalizador import (limpar_documento, limpar_gtin, normalizar_texto,
-                                         padronizar_data, para_numero)
 from src.persistencia import odm
 
 SCHEMA = Path(__file__).with_name("schema_teste.sql")
@@ -47,16 +51,30 @@ class _Indices:
 
     def delete(self, index, **_):
         self.es.indice_existe = False
+        self.es.meta = {}
         self.es.docs.clear()
 
     def refresh(self, index):
         pass
 
+    def get_settings(self, index):
+        return {index: {"settings": {"index": dict(self.es.settings)}}}
 
-# [E2 T7.8 · SEM REF-A para a carga] O FakeES do REF-A (tests/test_integracao.py, linhas 40 a 120) acrescenta `_Indices.get_mapping/put_mapping(meta=...)`, `FakeES.options()` e `ping()`
-# (usados por `preparar_indice`/`controle`). Para testar a CARGA EM MASSA ele ainda precisa de: `indices.get_settings/put_settings` (guardar e devolver `refresh_interval` e
-# `number_of_replicas`, para provar que são restaurados), e um substituto de `helpers.parallel_bulk` (faça `monkeypatch.setattr(helpers, "parallel_bulk", fake)`): para cada ação, respeita
-# `_version`/`_version_type="external"` como o `index()` já faz, devolve `(True, {...})` ou `(False, {"index": {"_id": ..., "status": 409|400}})`. Mantenha o campo de falha configurável para o teste do CA19.
+    def put_settings(self, index, settings=None, **_):
+        self.es.historico_settings.append(dict(settings["index"]))
+        for chave, valor in settings["index"].items():
+            if valor is None:
+                self.es.settings.pop(chave, None)
+            else:
+                self.es.settings[chave] = valor
+
+    def get_mapping(self, index):
+        return {index: {"mappings": {"_meta": dict(self.es.meta)}}}
+
+    def put_mapping(self, index, meta=None, **_):
+        self.es.meta = dict(meta or {})
+
+
 class FakeES:
     """Mínimo do cliente Elasticsearch, com versionamento externo e 'fora do ar'."""
 
@@ -65,7 +83,18 @@ class FakeES:
         self.tumulos: dict[str, int] = {}
         self.fora_do_ar = 0           # quantas chamadas seguintes falham com ConnectionError
         self.indice_existe = True
+        self.meta: dict = {}
+        self.settings: dict = {}              # settings do índice (refresh_interval, réplicas)
+        self.historico_settings: list[dict] = []
+        self.rejeitar: set[str] = set()       # ids que o bulk recusa (ex.: mapping), como status 400
+        self.lotes_bulk: list[int] = []       # tamanho de cada bulk recebido
         self.indices = _Indices(self)
+
+    def options(self, **_):
+        return self
+
+    def ping(self):
+        return self.fora_do_ar == 0
 
     def _checar(self):
         if self.fora_do_ar > 0:
@@ -102,20 +131,38 @@ class FakeES:
         return [{"_id": i, "_source": dict(d)} for i, (_, d) in list(self.docs.items())]
 
 
+def _bulk_falso(fake, acoes):
+    """Aplica as ações de um bulk no FakeES (versão externa; 409 = conflito; ids em `rejeitar` = erro)."""
+    fake._checar()
+    fake.lotes_bulk.append(len(acoes))
+    gravados, conflitos, rejeitados = 0, 0, []
+    for a in acoes:
+        assert a["version_type"] == "external" and a["_op_type"] == "index"
+        if a["_id"] in fake.rejeitar:
+            rejeitados.append(int(a["_id"]))
+            continue
+        try:
+            fake.index(a["_index"], a["_source"], id=a["_id"], version=a["version"], version_type="external")
+            gravados += 1
+        except ConflictError:
+            conflitos += 1
+    return gravados, conflitos, rejeitados
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 @pytest.fixture
-def db(tmp_path):
+def db(tmp_path, monkeypatch):
     caminho = tmp_path / "teste.db"
-    conn = sqlite3.connect(caminho)
-    conn.executescript(SCHEMA.read_text())
-    conn.execute("INSERT INTO participante (nome, documento) VALUES ('ACME LTDA', '12.345.678/0001-90')")
-    conn.execute("INSERT INTO participante (nome, documento) VALUES ('MARIA', '123.456.789-09')")
-    conn.execute("INSERT INTO produto (nome_produto, gtin, unidade) VALUES ('Dipirona Sódica', '5026492438935', 'CX')")
-    conn.commit()
-    conn.close()
-    outbox.instalar(caminho)          # sem os triggers nada vai para o outbox
+    with closing(sqlite3.connect(caminho)) as conn:
+        conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+        conn.execute("INSERT INTO participante (nome, documento) VALUES ('ACME LTDA', '12.345.678/0001-90')")
+        conn.execute("INSERT INTO participante (nome, documento) VALUES ('MARIA', '123.456.789-09')")
+        conn.execute("INSERT INTO produto (nome_produto, gtin, unidade) VALUES ('Dipirona Sódica', '5026492438935', 'CX')")
+        conn.commit()
+    monkeypatch.setattr(config, "DB_RELACIONAL_PATH", caminho)    # o consumidor grava o resultado aqui
+    controle.preparar_banco(caminho)     # outbox + tabelas de controle (sem os triggers nada vai ao outbox)
     return caminho
 
 
@@ -128,25 +175,45 @@ def es(monkeypatch):
     monkeypatch.setattr(consumidor, "_vistos", consumidor.EventosVistos())
     monkeypatch.setattr(consumidor, "_indice_ok", set())
     monkeypatch.setattr(cm, "ESPERA_INICIAL_S", 0)
+    monkeypatch.setattr(carga_massa, "enviar_lote", lambda _es, acoes: _bulk_falso(fake, acoes))
+
+    async def sem_purge(_broker):
+        pass
+
+    monkeypatch.setattr(publicador, "_limpar_filas", sem_purge)
     return fake
 
 
 def sql(db, comando, params=()):
-    conn = sqlite3.connect(db)
-    conn.execute("PRAGMA foreign_keys = ON")
-    with conn:
-        cur = conn.execute(comando, params)
-    conn.close()
-    return cur.lastrowid
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        with conn:
+            cur = conn.execute(comando, params)
+        return cur.lastrowid
 
 
-# [E2 T7.8 RN08] Esta função insere `valor_total` na mão (SQL cru) e vale como atalho de teste: o SQL cru NÃO passa pelo ORM, então não há cálculo de total aqui. Para os testes novos
-# da integração isso basta; para testar a regra do total use `orm.create_nota_fiscal` (REF-A: `criar_nota` usa o ORM).
 def criar_nota(db, valor=500.0):
     id_nota = sql(db, "INSERT INTO nota_fiscal (data_emissao, valor_total, id_vendedor, id_comprador) "
                       "VALUES ('2026-12-03', ?, 1, 2)", (valor,))
     sql(db, "INSERT INTO item_nota VALUES (?, 1, '2', '250.00', ?)", (id_nota, valor))
     return id_nota
+
+
+def contar(db, tabela):
+    with closing(sqlite3.connect(db)) as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
+
+
+def situacao_nota(db, id_nota):
+    with closing(outbox.conectar(db)) as conn:
+        return outbox.situacao_da_nota(conn, id_nota)
+
+
+def sinais(db, rabbit=True, publicador_vivo=True, consumidor_vivo=True):
+    if publicador_vivo:
+        controle.registrar_sinal("publicador", rabbit, db_path=db)
+    if consumidor_vivo:
+        controle.registrar_sinal("consumidor", rabbit, db_path=db)
 
 
 def publicar_e_consumir(db):
@@ -157,289 +224,626 @@ def publicar_e_consumir(db):
     return asyncio.run(rodar())
 
 
-def doc_elastico(**extra):
-    d = {"id_nota": None, "origem": "elastico", "data_emissao": "03/12/2026", "valor_total": "100,50",
-         "vendedor": {"nome": " acme  ltda ", "documento": "CNPJ: 12.345.678/0001-90"},
-         "comprador": {"nome": "Joao Novo", "documento": "987.654.321-00"},
-         "itens": [{"nome_produto": "Caneta Azul", "gtin": "7891234567895", "unidade": "un",
-                    "quantidade": "10", "valor_unitario": "10,05", "valor_total": 100.5}]}
-    d.update(extra)
-    return d
+def passo(db, es_falso):
+    """Um ciclo do coordenador com o broker de teste."""
+    async def rodar():
+        async with TestRabbitBroker(consumidor.broker):
+            return await publicador.Coordenador(db, es_falso).passo(consumidor.broker)
+    return asyncio.run(rodar())
 
 
-def contar(db, tabela):
-    conn = sqlite3.connect(db)
-    n = conn.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
-    conn.close()
-    return n
-
-
-# ---------------------------------------------------------------------------
-# Normalização ("Documento com dados sujos -> normalização correta")
-# ---------------------------------------------------------------------------
-# [E2 T7.1 T7.8 RN19] REMOVER os três testes do normalizador (`test_documento_cnpj_cpf_e_zeros`, `test_gtin_texto_numero_data`, `test_normalizar_nota_liga_desliga_e_nao_altera_entrada`) e o import de `normalizador`.
-# No lugar entra um teste de CA12: nota com CNPJ mascarado e nome com acento chega ao FakeES IGUAL ao SQLite.
-def test_documento_cnpj_cpf_e_zeros():
-    assert limpar_documento("CNPJ: 12.345.678/0001-90") == ("12345678000190", "PJ")
-    assert limpar_documento("123.456.789-09") == ("12345678909", "PF")
-    assert limpar_documento("2345678000190") == ("02345678000190", "PJ")     # 13 dígitos: zero perdido
-    assert limpar_documento("1234567890") == ("01234567890", "PF")
-
-
-def test_gtin_texto_numero_data():
-    assert limpar_gtin("7459 79590236") == "745979590236"
-    assert limpar_gtin("123") is None and limpar_gtin(None) is None
-    assert normalizar_texto("  José   da  Sílva ") == "JOSE DA SILVA"
-    assert para_numero("2419.32") == 2419.32 and para_numero("1.234,56") == 1234.56
-    assert para_numero("abc") is None
-    assert padronizar_data("19/04/2023") == "2023-04-19" and padronizar_data("2023-04-19") == "2023-04-19"
-    with pytest.raises(ValueError):
-        padronizar_data("32/13/2023")
-
-
-def test_normalizar_nota_liga_desliga_e_nao_altera_entrada():
-    d = doc_elastico()
-    copia = {**d}
-    assert integrador.normalizar_nota(d, desativar_normalizacao=True) is d
-    n = integrador.normalizar_nota(d, desativar_normalizacao=False)
-    assert d == copia                                                   # entrada intacta
-    assert n["data_emissao"] == "2026-12-03" and n["valor_total"] == 100.5
-    assert n["vendedor"] == {"nome": "ACME LTDA", "documento": "12345678000190", "tipo_pessoa": "PJ"}
-    assert n["itens"][0]["quantidade"] == 10.0 and n["itens"][0]["valor_unitario"] == 10.05
-    assert integrador.normalizar_nota(n, False) == n                    # idempotente
+def evento(tipo=TipoEvento.CRIADA, id_nota=1, versao=1, **payload):
+    doc = {"id_nota": id_nota, "data_emissao": "2026-12-03", "valor_total": 10.0,
+           "vendedor": {"id_participante": 1, "nome": "ACME", "documento": "12.345.678/0001-90"},
+           "comprador": {"id_participante": 2, "nome": "MARIA", "documento": "123.456.789-09"},
+           "itens": []}
+    doc.update(payload)
+    return EventoNota(event_type=tipo, aggregate_id=id_nota, version=versao,
+                      payload=None if tipo is TipoEvento.EXCLUIDA else doc)
 
 
 # ---------------------------------------------------------------------------
 # Outbox
 # ---------------------------------------------------------------------------
-# [E2 T7.8] Mantém-se. Acrescente (REF-A, `test_triggers_registram_a_escrita_e_o_evento_agrupa_por_nota` e `test_alterar_participante_atualiza_todas_as_notas_dele`): a VERSÃO é o id do
-# outbox e cresce; corrigir o nome de um participante gera evento para TODAS as notas dele (CA09).
-def test_outbox_registra_crud_e_rollback(db):
+def test_triggers_registram_a_escrita_e_o_evento_agrupa_por_nota(db):
     id_nota = criar_nota(db)
-    conn = outbox.conectar(db)
-    tipos = [r["event_type"] for r in outbox.buscar_pendentes(conn)]
-    assert tipos[0] == "nota.criada" and "nota.atualizada" in tipos
-    grupo = outbox.agrupar_por_nota(outbox.buscar_pendentes(conn))
-    assert len(grupo) == 1 and grupo[0]["event_type"] == "nota.criada"   # 1 evento por nota
+    with closing(outbox.conectar(db)) as conn:
+        linhas = outbox.buscar_pendentes(conn)
+        assert len(linhas) >= 2                                   # nota + item
+        grupos = outbox.agrupar_por_nota(linhas)
+    assert len(grupos) == 1 and grupos[0]["aggregate_id"] == id_nota
+    assert grupos[0]["event_type"] == "nota.criada"
+    assert grupos[0]["versao"] == max(grupos[0]["ids"])           # versão externa = id da última linha
 
-    antes = contar(db, "outbox_evento")
-    c = sqlite3.connect(db)                                              # transação desfeita
-    c.execute("INSERT INTO nota_fiscal (data_emissao, valor_total, id_vendedor, id_comprador) "
-              "VALUES ('2026-01-01', 1, 1, 2)")
-    c.rollback()
-    c.close()
-    assert contar(db, "outbox_evento") == antes                          # evento some junto
+
+def test_exclusao_prevalece_no_grupo(db):
+    id_nota = criar_nota(db)
     sql(db, "DELETE FROM item_nota WHERE id_nota = ?", (id_nota,))
     sql(db, "DELETE FROM nota_fiscal WHERE id_nota = ?", (id_nota,))
-    ultimo = outbox.agrupar_por_nota(outbox.buscar_pendentes(outbox.conectar(db)))[0]
-    assert ultimo["event_type"] == "nota.excluida"
+    with closing(outbox.conectar(db)) as conn:
+        grupos = outbox.agrupar_por_nota(outbox.buscar_pendentes(conn))
+    assert [g["event_type"] for g in grupos] == ["nota.excluida"]
+
+
+def test_alterar_participante_atualiza_todas_as_notas_dele(db):
+    a, b = criar_nota(db), criar_nota(db)
+    with closing(outbox.conectar(db)) as conn, conn:
+        conn.execute("UPDATE outbox_evento SET aplicado_em = datetime('now')")
+    sql(db, "UPDATE participante SET nome = 'ACME S.A.' WHERE id_participante = 1")
+    with closing(outbox.conectar(db)) as conn:
+        grupos = outbox.agrupar_por_nota(outbox.buscar_pendentes(conn))
+    assert sorted(g["aggregate_id"] for g in grupos) == [a, b]
 
 
 # ---------------------------------------------------------------------------
-# Fluxo ponta a ponta: SQLite -> outbox -> RabbitMQ -> consumidor -> Elastic
+# Canal assíncrono: SQLite -> RabbitMQ -> Elasticsearch, sem normalização
 # ---------------------------------------------------------------------------
-def test_criar_atualizar_excluir_chegam_ao_elastic(db, es):
+def test_nota_criada_chega_ao_elastic_como_esta_no_sqlite(db, es):
     id_nota = criar_nota(db)
     assert publicar_e_consumir(db) == 1
     versao, doc = es.docs[str(id_nota)]
-    assert doc["origem"] == "relacional" and doc["vendedor"]["documento"] == "12345678000190"
-    assert doc["itens"][0]["quantidade"] == 2.0                           # normalizado (era '2')
+    assert doc == integrador.montar_documentos(db)[0]
+    assert doc["vendedor"]["documento"] == "12.345.678/0001-90"          # sem normalização
+    assert "origem" not in doc and "tipo_pessoa" not in doc["vendedor"]
+    assert situacao_nota(db, id_nota) == "sincronizada"
 
-    sql(db, "UPDATE nota_fiscal SET valor_total = 999 WHERE id_nota = ?", (id_nota,))
-    assert publicar_e_consumir(db) == 1
-    assert es.docs[str(id_nota)][1]["valor_total"] == 999.0
 
+def test_atualizacao_e_exclusao_seguem_o_mesmo_canal(db, es):
+    id_nota = criar_nota(db)
+    publicar_e_consumir(db)
+    sql(db, "UPDATE item_nota SET quantidade = '4', valor_total = 1000.0 WHERE id_nota = ?", (id_nota,))
+    sql(db, "UPDATE nota_fiscal SET valor_total = 1000.0 WHERE id_nota = ?", (id_nota,))
+    assert situacao_nota(db, id_nota) == "pendente"
+    publicar_e_consumir(db)
+    assert es.docs[str(id_nota)][1]["valor_total"] == 1000.0
     sql(db, "DELETE FROM item_nota WHERE id_nota = ?", (id_nota,))
     sql(db, "DELETE FROM nota_fiscal WHERE id_nota = ?", (id_nota,))
-    assert publicar_e_consumir(db) == 1
-    assert str(id_nota) not in es.docs
-    assert publicar_e_consumir(db) == 0                                   # nada pendente
+    publicar_e_consumir(db)
+    assert str(id_nota) not in es.docs and situacao_nota(db, id_nota) == "sincronizada"
 
 
-def test_rabbitmq_indisponivel_evento_permanece_pendente(db):
+def test_varias_escritas_da_mesma_nota_viram_um_evento(db, es):
     criar_nota(db)
-
-    class BrokerFora:
-        async def publish(self, *a, **k):
-            raise ConnectionError("RabbitMQ fora do ar")
-
-    with pytest.raises(ConnectionError):
-        asyncio.run(publicador.publicar_pendentes(BrokerFora(), db))
-    assert len(outbox.buscar_pendentes(outbox.conectar(db))) > 0           # nada foi marcado como publicado
+    assert publicar_e_consumir(db) == 1
+    assert publicar_e_consumir(db) == 0                                    # nada pendente
 
 
-def test_rabbitmq_volta_e_evento_pendente_e_entregue(db, es):
-    id_nota = criar_nota(db)
-
-    class BrokerFora:
-        async def publish(self, *a, **k):
-            raise ConnectionError("fora")
-
-    with pytest.raises(ConnectionError):
-        asyncio.run(publicador.publicar_pendentes(BrokerFora(), db))
-    assert publicar_e_consumir(db) == 1 and str(id_nota) in es.docs
-
-
-# ---------------------------------------------------------------------------
-# Consumidor: falhas, reentrega, idempotência, ordem
-# ---------------------------------------------------------------------------
-def evento(db, id_nota, tipo=TipoEvento.ATUALIZADA, version=10, **mudancas):
-    payload = outbox.montar_documento_nota(outbox.conectar(db), id_nota)
-    payload.update(mudancas)
-    return EventoNota(event_type=tipo, aggregate_id=id_nota, version=version,
-                      payload=None if tipo is TipoEvento.EXCLUIDA else payload)
-
-
-def test_elastic_indisponivel_reprocessa_e_depois_vai_para_dlq(db, es):
-    id_nota = criar_nota(db)
-    es.fora_do_ar = 2                                                      # falha 2x, na 3ª funciona
-    r = asyncio.run(consumidor.processar_com_retentativas(evento(db, id_nota), es))
-    assert r == "indexado" and str(id_nota) in es.docs
-
-    es.fora_do_ar = 99                                                     # nunca volta
-    with pytest.raises(ESConnectionError):                                 # exceção => REJECT => DLQ
-        asyncio.run(consumidor.processar_com_retentativas(evento(db, id_nota, version=11), es))
-
-
-def test_mensagem_duplicada_nao_duplica(db, es):
-    id_nota = criar_nota(db)
-    ev = evento(db, id_nota, TipoEvento.CRIADA)
+def test_evento_duplicado_e_ignorado(es):
+    ev = evento()
     assert consumidor.aplicar_evento(ev, es) == "indexado"
-    assert consumidor.aplicar_evento(ev, es) == "duplicado"                # event_id já visto
-    consumidor._vistos = consumidor.EventosVistos()                        # simula reinício do consumidor
-    assert consumidor.aplicar_evento(ev, es) == "ignorado_versao_antiga"   # versão externa protege
+    assert consumidor.aplicar_evento(ev, es) == "duplicado"
     assert len(es.docs) == 1
 
 
-def test_evento_antigo_nao_sobrescreve_novo(db, es):
+def test_evento_antigo_nao_sobrescreve_versao_mais_nova(es):
+    consumidor.aplicar_evento(evento(versao=5, valor_total=50.0), es)
+    assert consumidor.aplicar_evento(evento(versao=3, valor_total=30.0), es) == "ignorado_versao_antiga"
+    assert es.docs["1"][1]["valor_total"] == 50.0
+
+
+def test_exclusao_antiga_nao_apaga_nota_recriada_e_exclusao_repetida_e_inofensiva(es):
+    consumidor.aplicar_evento(evento(versao=5), es)
+    assert consumidor.aplicar_evento(evento(TipoEvento.EXCLUIDA, versao=2), es) == "ignorado_versao_antiga"
+    assert "1" in es.docs
+    assert consumidor.aplicar_evento(evento(TipoEvento.EXCLUIDA, versao=6), es) == "removido"
+    assert consumidor.aplicar_evento(evento(TipoEvento.EXCLUIDA, versao=7), es) == "ja_removido"
+
+
+def test_documento_sem_campos_obrigatorios_e_rejeitado_pelo_modelo():
+    with pytest.raises(ValueError):
+        EventoNota(event_type=TipoEvento.CRIADA, aggregate_id=1, version=1, payload={"id_nota": 1})
+    with pytest.raises(ValueError):
+        EventoNota(event_type=TipoEvento.ATUALIZADA, aggregate_id=1, version=1, payload=None)
+
+
+# ---------------------------------------------------------------------------
+# Falhas, retentativas e DLQ
+# ---------------------------------------------------------------------------
+def test_erro_transitorio_e_tentado_de_novo_ate_funcionar(es):
+    es.fora_do_ar = 2
+    dormidas = []
+
+    async def dormir(s):
+        dormidas.append(s)
+
+    assert asyncio.run(consumidor.processar_com_retentativas(evento(), es, dormir)) == "indexado"
+    assert len(dormidas) == 2 and "1" in es.docs
+
+
+def test_erro_transitorio_persistente_esgota_as_tentativas(es):
+    es.fora_do_ar = 99
+
+    async def dormir(_):
+        pass
+
+    with pytest.raises(ESConnectionError):
+        asyncio.run(consumidor.processar_com_retentativas(evento(), es, dormir))
+
+
+def test_erro_permanente_nao_e_tentado_de_novo(monkeypatch):
+    chamadas = []
+
+    def aplicar(ev, es=None):
+        chamadas.append(1)
+        raise _erro(BadRequestError, 400)
+
+    monkeypatch.setattr(consumidor, "aplicar_evento", aplicar)
+    with pytest.raises(BadRequestError):
+        asyncio.run(consumidor.processar_com_retentativas(evento(), None))
+    assert len(chamadas) == 1
+    assert consumidor.erro_transitorio(_erro(ApiError, 503)) and not consumidor.erro_transitorio(_erro(BadRequestError, 400))
+
+
+def test_falha_definitiva_marca_a_nota_com_falha_e_aparece_na_listagem(db, es, monkeypatch):
     id_nota = criar_nota(db)
-    novo = evento(db, id_nota, version=200, valor_total=777.0)
-    antigo = evento(db, id_nota, version=100, valor_total=1.0)
-    assert consumidor.aplicar_evento(novo, es) == "indexado"
-    assert consumidor.aplicar_evento(antigo, es) == "ignorado_versao_antiga"
-    assert es.docs[str(id_nota)][1]["valor_total"] == 777.0
-    # exclusão antiga também não apaga documento mais novo
-    assert consumidor.aplicar_evento(evento(db, id_nota, TipoEvento.EXCLUIDA, version=150), es) \
-        == "ignorado_versao_antiga"
+
+    def aplicar(ev, es=None):
+        raise _erro(BadRequestError, 400)
+
+    monkeypatch.setattr(consumidor, "aplicar_evento", aplicar)
+    with pytest.raises(BadRequestError):
+        asyncio.run(consumidor.tratar_evento(
+            publicador.montar_evento(outbox.conectar(db), outbox.agrupar_por_nota(
+                outbox.buscar_pendentes(outbox.conectar(db)))[0])))
+    assert situacao_nota(db, id_nota) == "falha"
+    with closing(outbox.conectar(db)) as conn:
+        falhas = outbox.listar_falhas(conn)
+    assert [f["id_nota"] for f in falhas] == [id_nota] and "BadRequestError" in falhas[0]["erro"]
+
+
+def test_reenviar_falhas_republica_do_sqlite(db, es, monkeypatch):
+    id_nota = criar_nota(db)
+    with closing(outbox.conectar(db)) as conn:
+        outbox.marcar_falha(conn, id_nota, 10**6, "boom")
+    assert situacao_nota(db, id_nota) == "falha"
+    controle.reenviar_falhas(db)
+    sinais(db)
+    passo(db, es)
+    assert str(id_nota) in es.docs and situacao_nota(db, id_nota) == "sincronizada"
+
+
+def test_mensagem_da_versao_anterior_nao_sobrescreve_o_indice(db, es):
+    id_nota = criar_nota(db)
+    with closing(outbox.conectar(db)) as conn:
+        grupo = outbox.agrupar_por_nota(outbox.buscar_pendentes(conn))[0]
+        atual = publicador.montar_evento(conn, grupo)
+    legado = atual.model_copy(update={"version": grupo["criado_em_ms"]})
+
+    asyncio.run(consumidor.tratar_evento(legado))
+    assert es.docs == {}
+    assert situacao_nota(db, id_nota) == "pendente"
+    assert publicar_e_consumir(db) == 1
+    assert es.docs[str(id_nota)][0] == atual.version
+
+
+# ---------------------------------------------------------------------------
+# Estados da integração
+# ---------------------------------------------------------------------------
+def test_estado_falha_sem_sinais_dos_processos(db, es):
+    s = controle.situacao(db, es)
+    assert s["estado"] == "falha" and not s["pode_escrever"]
+    assert s["componentes"]["sqlite"] and s["componentes"]["elasticsearch"]
+    assert not s["componentes"]["publicador"] and not s["componentes"]["consumidor"]
+
+
+def test_estado_falha_quando_o_rabbitmq_cai_ou_o_elastic_cai(db, es):
+    sinais(db, rabbit=False)
+    assert controle.situacao(db, es)["estado"] == "falha"
+    sinais(db)
+    es.fora_do_ar = 1
+    assert controle.situacao(db, es)["estado"] == "falha"
+
+
+def test_estado_sincronizando_e_ativa(db, es):
+    sinais(db)
+    assert controle.situacao(db, es)["estado"] == "sincronizando"
+    controle.gravar("consistente", 1, db)
+    s = controle.situacao(db, es)
+    assert s["estado"] == "ativa" and s["pode_escrever"]
+
+
+def test_estado_desativada_mesmo_com_tudo_no_ar(db, es):
+    sinais(db)
+    controle.gravar("consistente", 1, db)
+    controle.desativar(db)
+    s = controle.situacao(db, es)
+    assert s["estado"] == "desativada" and not s["pode_escrever"]
+    assert not controle.consistente(db)
+
+
+def test_sinal_vencido_conta_como_processo_fora_do_ar(db, es, monkeypatch):
+    sinais(db)
+    monkeypatch.setattr(controle, "VALIDADE_SINAL_S", -1)
+    assert not controle.componentes(db, es)["consumidor"]
+
+
+def test_ativar_exige_nova_sincronizacao(db):
+    controle.desativar(db)
+    controle.ativar(db)
+    assert controle.ativada(db) and not controle.consistente(db)
+    assert controle.ler("resincronizar", db_path=db) == "1"
+
+
+def test_estado_fica_gravado_no_banco(db):
+    controle.desativar(db)
+    assert controle.ler("ativada", db_path=db) == "0"
+    assert not controle.ativada(db)
+
+
+def test_preparar_banco_e_idempotente_e_recusa_caminho_inexistente(db):
+    banco_id = controle.ler("banco_id", db_path=db)
+    controle.preparar_banco(db)
+    assert controle.ler("banco_id", db_path=db) == banco_id
+    with pytest.raises(FileNotFoundError):
+        controle.preparar_banco(db.with_name("inexistente.db"))
+
+
+# ---------------------------------------------------------------------------
+# Coordenador
+# ---------------------------------------------------------------------------
+def test_integracao_desativada_nao_publica_e_acumula_no_outbox(db, es):
+    criar_nota(db)
+    sinais(db)
+    controle.desativar(db)
+    assert passo(db, es) == 0
+    assert es.docs == {}
+    with closing(outbox.conectar(db)) as conn:
+        assert outbox.contar_pendentes(conn) == 1
+
+
+def test_componente_fora_do_ar_nao_publica_e_derruba_a_consistencia(db, es):
+    criar_nota(db)
+    sinais(db, consumidor_vivo=False)
+    controle.gravar("consistente", 1, db)
+    assert passo(db, es) == 0 and not controle.consistente(db) and es.docs == {}
+
+
+def test_passo_sincroniza_publica_e_marca_consistente(db, es):
+    id_nota = criar_nota(db)
+    sinais(db)
+    assert not controle.consistente(db)
+    passo(db, es)
+    assert str(id_nota) in es.docs and controle.consistente(db)
+    assert controle.situacao(db, es)["estado"] == "ativa"
+
+
+def test_reativar_depois_de_desativar_envia_o_que_ficou_acumulado(db, es):
+    sinais(db)
+    passo(db, es)
+    controle.desativar(db)
+    id_nota = criar_nota(db)                           # o desktop continua gravando no SQLite
+    passo(db, es)
+    assert es.docs == {}
+    controle.ativar(db)
+    passo(db, es)
+    assert str(id_nota) in es.docs and controle.consistente(db)
+
+
+def test_indice_de_outro_banco_e_recriado(db, es):
+    es.docs["99"] = (1, {"id_nota": 99})
+    es.meta = {"banco_id": "outro"}
+    assert integrador.preparar_indice(db, es) is True
+    assert es.docs == {} and es.meta["banco_id"] == controle.ler("banco_id", db_path=db)
+    assert integrador.preparar_indice(db, es) is False
+
+
+# ---------------------------------------------------------------------------
+# Reconciliação: o SQLite sempre prevalece
+# ---------------------------------------------------------------------------
+def test_reconciliar_enfileira_faltando_sobrando_e_divergentes(db, es):
+    a, b, c = criar_nota(db), criar_nota(db), criar_nota(db)
+    docs = {d["id_nota"]: d for d in integrador.montar_documentos(db)}
+    es.docs[str(b)] = (1, {**docs[b], "valor_total": 1.0})              # divergente
+    es.docs[str(c)] = (1, docs[c])                                       # igual
+    es.docs["777"] = (1, {"id_nota": 777})                               # sobrando
+    with closing(outbox.conectar(db)) as conn, conn:
+        conn.execute("UPDATE outbox_evento SET aplicado_em = datetime('now')")
+    r = integrador.reconciliar(db, es)
+    assert r == {"faltando_no_elastic": [a], "sobrando_no_elastic": [777], "divergentes": [b]}
+    with closing(outbox.conectar(db)) as conn:
+        tipos = {(g["aggregate_id"], g["event_type"]) for g in outbox.agrupar_por_nota(outbox.buscar_pendentes(conn))}
+    assert tipos == {(a, "nota.criada"), (777, "nota.excluida"), (b, "nota.atualizada")}
+
+
+def test_reconciliar_sem_corrigir_nao_enfileira(db, es):
+    criar_nota(db)
+    with closing(outbox.conectar(db)) as conn, conn:
+        conn.execute("UPDATE outbox_evento SET aplicado_em = datetime('now')")
+    integrador.reconciliar(db, es, corrigir=False)
+    with closing(outbox.conectar(db)) as conn:
+        assert outbox.contar_pendentes(conn) == 0
+
+
+def test_o_elastic_nunca_prevalece_sobre_o_sqlite(db, es):
+    id_nota = criar_nota(db)
+    sinais(db)
+    passo(db, es)
+    es.docs[str(id_nota)] = (10**6, {**es.docs[str(id_nota)][1], "valor_total": 1.0})   # alteração "por fora"
+    controle.reenviar_falhas(db)                                                         # pede nova conferência
+    es.docs[str(id_nota)] = (0, es.docs[str(id_nota)][1])                                # versão baixa p/ o fake aceitar
+    passo(db, es)
+    assert es.docs[str(id_nota)][1]["valor_total"] == 500.0
+
+
+# ---------------------------------------------------------------------------
+# --forcar: apaga tudo no Elastic e sincroniza do zero com o SQLite
+# ---------------------------------------------------------------------------
+def test_forcar_apaga_o_elastic_e_recarrega_do_sqlite(db, es):
+    a, b = criar_nota(db), criar_nota(db)
+    sinais(db)
+    passo(db, es)
+    es.docs["999"] = (5, {"id_nota": 999, "lixo": True})
+    es.docs[str(a)] = (5, {**es.docs[str(a)][1], "valor_total": 1.0})
+    controle.gravar("forcar_carga", 1, db)
+    passo(db, es)
+    assert sorted(es.docs) == sorted([str(a), str(b)])
+    assert es.docs[str(a)][1] == integrador.montar_documentos(db)[0]
+    assert controle.ler("forcar_carga", db_path=db) == "0" and controle.consistente(db)
+    assert integrador.reconciliar(db, es, corrigir=False) == {
+        "faltando_no_elastic": [], "sobrando_no_elastic": [], "divergentes": []}
+
+
+def test_forcar_preserva_o_sqlite(db, es):
+    criar_nota(db)
+    sinais(db)
+    antes = [contar(db, t) for t in ("participante", "produto", "nota_fiscal", "item_nota")]
+    controle.gravar("forcar_carga", 1, db)
+    passo(db, es)
+    assert antes == [contar(db, t) for t in ("participante", "produto", "nota_fiscal", "item_nota")]
+
+
+def test_forcar_so_age_com_a_integracao_ligada(db, es):
+    id_nota = criar_nota(db)
+    sinais(db)
+    passo(db, es)
+    controle.desativar(db)
+    es.docs["999"] = (1, {"id_nota": 999})
+    controle.gravar("forcar_carga", 1, db)
+    passo(db, es)
+    assert "999" in es.docs and controle.ler("forcar_carga", db_path=db) == "1"      # nada foi apagado
     assert str(id_nota) in es.docs
 
 
-def test_evento_invalido_e_rejeitado_na_validacao():
-    with pytest.raises(ValueError):
-        EventoNota(event_type=TipoEvento.CRIADA, aggregate_id=1, version=1, payload=None)
-
-
-def test_classificacao_de_erros_transitorios_e_permanentes():
-    assert consumidor.erro_transitorio(ESConnectionError("x"))               # Elastic fora do ar
-    assert consumidor.erro_transitorio(_erro(ApiError, 503))                 # sobrecarga
-    assert not consumidor.erro_transitorio(_erro(BadRequestError, 400))      # mapping rejeitado
-    assert not consumidor.erro_transitorio(ValueError("payload ruim"))
-
-
-def test_erro_permanente_vai_direto_para_dlq_sem_retentar(db, es):
-    id_nota = criar_nota(db)
-    ev = evento(db, id_nota, data_emissao="data-invalida")                    # normalização falha
-    chamadas = []
-
-    async def dormir(s):
-        chamadas.append(s)
-
-    with pytest.raises(ValueError):
-        asyncio.run(consumidor.processar_com_retentativas(ev, es, dormir))
-    assert chamadas == []                                                     # nenhuma espera/retentativa
-
-
 # ---------------------------------------------------------------------------
-# Elastic -> relacional
+# Carga em massa (SQLite -> Elasticsearch, só na carga inicial e no --forcar)
 # ---------------------------------------------------------------------------
-# [E2 T7.1 T7.8 RN17] DAQUI até `test_erro_no_sqlite_faz_rollback_total` (inclusive) são os testes de ELASTIC -> RELACIONAL (`test_nota_criada_no_elastic...`, `test_sincronizar_duas_vezes...`,
-# `test_chave_natural...`, `test_erro_no_sqlite...`): REMOVER. Em seu lugar: `test_o_elastic_nunca_prevalece_sobre_o_sqlite` (REF-A, linha 509).
-def test_nota_criada_no_elastic_e_importada_para_o_sqlite(db, es):
-    es.docs["abc123"] = (1, doc_elastico())
-    rel = integrador.sincronizar_elastic_para_relacional(db, es)
-    assert rel["notas_inseridas"] == 1 and rel["itens_inseridos"] == 1
-    assert rel["participantes_novos"] == 1            # ACME já existia (documento com máscara diferente)
-    assert rel["produtos_novos"] == 1
-    assert contar(db, "participante") == 3 and contar(db, "nota_fiscal") == 1
-    assert "abc123" not in es.docs                    # _id automático trocado pelo id_nota
-    (_, novo), = es.docs.values()
-    assert novo["origem"] == "relacional" and novo["id_nota"] == 1
+def notas_variadas(db, quantas=5):
+    """Notas com 1 a 2 itens (produtos 1 e 2) para comparar o formato dos documentos."""
+    sql(db, "INSERT INTO produto (nome_produto, gtin, unidade) VALUES (' Café  500g ', NULL, 'UN')")
+    ids = []
+    for i in range(quantas):
+        id_nota = sql(db, "INSERT INTO nota_fiscal (data_emissao, valor_total, id_vendedor, id_comprador) "
+                          "VALUES (?, ?, ?, ?)", (f"2026-12-0{i + 1}", 100.0 + i, 1 + i % 2, 2 - i % 2))
+        sql(db, "INSERT INTO item_nota VALUES (?, 1, '2', '50.00', 100.0)", (id_nota,))
+        if i % 2:
+            sql(db, "INSERT INTO item_nota VALUES (?, 2, '1', '3.50', 3.5)", (id_nota,))
+        ids.append(id_nota)
+    return ids
 
 
-def test_sincronizar_duas_vezes_nao_duplica(db, es):
-    es.docs["abc123"] = (1, doc_elastico())
-    integrador.sincronizar_elastic_para_relacional(db, es)
-    snapshot = (contar(db, "nota_fiscal"), contar(db, "participante"),
-                contar(db, "produto"), contar(db, "item_nota"))
-    rel2 = integrador.sincronizar_elastic_para_relacional(db, es)
-    assert rel2["notas_inseridas"] == 0 and rel2["ignorados_origem_relacional"] == 1
-    assert snapshot == (contar(db, "nota_fiscal"), contar(db, "participante"),
-                        contar(db, "produto"), contar(db, "item_nota"))
-
-
-def test_chave_natural_evita_duplicar_se_o_elastic_nao_foi_atualizado(db, es):
-    es.docs["abc123"] = (1, doc_elastico())
-    integrador.sincronizar_elastic_para_relacional(db, es)
-    es.docs.clear()
-    es.docs["abc123"] = (1, doc_elastico())           # como se a regravação no Elastic tivesse falhado
-    rel = integrador.sincronizar_elastic_para_relacional(db, es)
-    assert rel["notas_inseridas"] == 0 and rel["notas_ja_existentes"] == 1
-    assert contar(db, "nota_fiscal") == 1
-
-
-def test_erro_no_sqlite_faz_rollback_total(db, es):
-    es.docs["a"] = (1, doc_elastico())
-    es.docs["b"] = (1, doc_elastico(valor_total="55,00", itens=[
-        {"nome_produto": "X", "gtin": None, "unidade": "UN", "quantidade": "1",
-         "valor_unitario": "1", "valor_total": 1.0}]))
-    original = integrador._Resolvedor.item
-
-    def explode(self, *a, **k):
-        if self.rel["itens_inseridos"] >= 1:
-            raise sqlite3.IntegrityError("falha simulada")
-        return original(self, *a, **k)
-
-    integrador._Resolvedor.item = explode
+def test_documentos_da_carga_sao_iguais_aos_da_fila(db):
+    ids = notas_variadas(db)
+    conn, _ = carga_massa.abrir_snapshot(db)
     try:
-        with pytest.raises(sqlite3.IntegrityError):
-            integrador.sincronizar_elastic_para_relacional(db, es)
+        da_carga = [d for lote in carga_massa.lotes_de_documentos(conn, 2) for d in lote]
     finally:
-        integrador._Resolvedor.item = original
-    assert contar(db, "nota_fiscal") == 0 and contar(db, "participante") == 2   # nada ficou
-    assert set(es.docs) == {"a", "b"}                                            # Elastic intacto
+        conn.close()
+    with closing(outbox.conectar(db)) as c:
+        da_fila = [outbox.montar_documento_nota(c, i) for i in ids]
+    assert da_carga == da_fila
+    assert da_carga == integrador.montar_documentos(db)       # o mesmo que a conferência espera
 
 
-# ---------------------------------------------------------------------------
-# Bootstrap x contínuo, reconciliação
-# ---------------------------------------------------------------------------
-# [E2 T7.5 T7.11 T7.8 RN21] REMOVER/SUBSTITUIR: o bootstrap com `forcar` que PRESERVA notas do Elasticsearch deixa de existir (o SQLite sempre prevalece). Entram os testes de
-# `--forcar` do REF-A (`test_forcar_apaga_o_elastic_e_recarrega_do_sqlite`, `test_forcar_preserva_o_sqlite`, `test_forcar_so_age_com_a_integracao_ligada`) e os da carga em massa
-# (lista na seção "Testes" da especificação: V0, falha parcial, retomada, configurações restauradas, contagem).
-def test_bootstrap_recusa_indice_populado_e_forcar_preserva_notas_do_elastic(db, es, monkeypatch):
+def test_lotes_respeitam_o_tamanho_e_cobrem_todas_as_notas(db):
+    ids = notas_variadas(db, 5)
+    conn, _ = carga_massa.abrir_snapshot(db)
+    try:
+        lotes = [[d["id_nota"] for d in lote] for lote in carga_massa.lotes_de_documentos(conn, 2)]
+    finally:
+        conn.close()
+    assert lotes == [ids[0:2], ids[2:4], ids[4:5]]
+
+
+def test_versao_v0_minima_e_o_maior_id_do_outbox(db):
+    conn, v0 = carga_massa.abrir_snapshot(db)
+    conn.close()
+    assert v0 == 1                                           # outbox vazio: o Elastic recusa versão 0
     criar_nota(db)
-    monkeypatch.setattr(odm, "create_notas_doc_em_lote",
-                        lambda docs: [es.index(config.ES_INDEX, d, id=d["id_nota"]) for d in docs] and len(docs))
-    es.docs["so_elastic"] = (1, doc_elastico())
-    with pytest.raises(RuntimeError):
-        integrador.bootstrap_relacional_para_elastic(db, es)
-    assert "so_elastic" in es.docs                                            # nada foi apagado
-    integrador.bootstrap_relacional_para_elastic(db, es, forcar=True)
-    assert contar(db, "nota_fiscal") == 2                                     # nota do Elastic foi salva
-    assert len(es.docs) == 2
+    criar_nota(db)
+    conn, v0 = carga_massa.abrir_snapshot(db)
+    conn.close()
+    with closing(outbox.conectar(db)) as c:
+        assert v0 == c.execute("SELECT MAX(id) FROM outbox_evento").fetchone()[0] >= 2
 
 
-# [E2 T7.4 CA10] Adapte para o REF-A (`test_reconciliar_enfileira_faltando_sobrando_e_divergentes`, `test_reconciliar_sem_corrigir_nao_enfileira`): sem `origem`; documento sobrando e divergente
-# viram eventos; `corrigir=False` só relata.
-def test_reconciliacao_detecta_e_corrige_via_outbox(db, es):
-    n1, n2 = criar_nota(db), criar_nota(db, 300.0)
-    rel = integrador.reconciliar(db, es)
-    assert rel["faltando_no_elastic"] == [n1, n2]
-    publicar_e_consumir(db)                                                   # consome o que já está no outbox
-    assert integrador.reconciliar(db, es)["faltando_no_elastic"] == []
-    es.docs[str(n1)][1]["valor_total"] = 1.0                                  # divergência
-    es.docs["999"] = (1, {**es.docs[str(n2)][1], "id_nota": 999})             # sobra
-    rel = integrador.reconciliar(db, es, corrigir=True)
-    assert rel["divergentes"] == [n1] and rel["sobrando_no_elastic"] == [999]
-    publicar_e_consumir(db)
-    assert integrador.reconciliar(db, es) == {"faltando_no_elastic": [], "sobrando_no_elastic": [],
-                                              "divergentes": [], "pendentes_de_importacao": 0}
+def test_carga_inicial_grava_direto_sem_passar_pela_fila(db, es):
+    ids = notas_variadas(db)
+    sinais(db)
+    with closing(outbox.conectar(db)) as c:
+        v0 = c.execute("SELECT MAX(id) FROM outbox_evento").fetchone()[0]
+    assert passo(db, es) == 0                                # nenhum evento publicado: tudo foi em massa
+    assert sorted(es.docs) == sorted(str(i) for i in ids)
+    assert {versao for versao, _ in es.docs.values()} == {v0}
+    assert [d for _, d in es.docs.values()] and es.lotes_bulk                    # veio por bulk
+    with closing(outbox.conectar(db)) as c:
+        assert outbox.contar_pendentes(c) == 0
+    assert controle.ler("carga_em_andamento", db_path=db) == "0" and controle.consistente(db)
+    assert controle.situacao(db, es)["estado"] == "ativa"
+    assert integrador.reconciliar(db, es, corrigir=False) == {
+        "faltando_no_elastic": [], "sobrando_no_elastic": [], "divergentes": []}
+
+
+def test_carga_usa_o_tamanho_de_lote_configurado(db, es, monkeypatch):
+    notas_variadas(db, 5)
+    sinais(db)
+    monkeypatch.setattr(carga_massa, "LOTE", 2)
+    passo(db, es)
+    assert sorted(es.lotes_bulk) == [1, 2, 2]
+
+
+def test_primeiro_evento_tem_versao_maior_que_a_carga_com_outbox_vazio(db, es):
+    id_nota = criar_nota(db)
+    with closing(outbox.conectar(db)) as conn, conn:
+        conn.execute("DELETE FROM outbox_evento")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'outbox_evento'")
+    controle.preparar_banco(db)
+    sinais(db)
+    passo(db, es)
+    assert es.docs[str(id_nota)][0] == 1
+
+    sql(db, "UPDATE nota_fiscal SET data_emissao = '2026-12-09' WHERE id_nota = ?", (id_nota,))
+    assert publicar_e_consumir(db) == 1
+    versao, documento = es.docs[str(id_nota)]
+    assert versao > 1
+    assert documento["data_emissao"] == "2026-12-09"
+
+
+def test_depois_da_carga_a_fila_segue_normal_e_ganha_da_versao_v0(db, es):
+    ids = notas_variadas(db)
+    sinais(db)
+    passo(db, es)
+    sql(db, "UPDATE nota_fiscal SET valor_total = 1.0 WHERE id_nota = ?", (ids[0],))
+    novo = criar_nota(db)
+    assert passo(db, es) == 2                                 # agora sim, pela fila
+    assert es.docs[str(ids[0])][1]["valor_total"] == 1.0
+    assert str(novo) in es.docs
+    assert es.docs[str(ids[0])][0] > es.docs[str(ids[1])][0]  # versão do evento > V0 da carga
+
+
+def test_escrita_durante_a_carga_nao_se_perde_nem_e_sobrescrita(db, es, monkeypatch):
+    ids = notas_variadas(db, 3)
+    sinais(db)
+    monkeypatch.setattr(carga_massa, "LOTE", 1)
+    estado, trava = {"nova": None}, threading.Lock()
+
+    def enviar_e_escrever(_es, acoes):
+        with trava:                                           # lotes em threads paralelas: só o 1º escreve
+            if estado["nova"] is None:                        # o desktop grava no meio da carga
+                estado["nova"] = sql(db, "INSERT INTO nota_fiscal (data_emissao, valor_total, id_vendedor, "
+                                         "id_comprador) VALUES ('2026-12-09', 7.0, 1, 2)")
+                sql(db, "INSERT INTO item_nota VALUES (?, 1, '1', '7.00', 7.0)", (estado["nova"],))
+                sql(db, "UPDATE nota_fiscal SET valor_total = 1.0 WHERE id_nota = ?", (ids[-1],))
+        return _bulk_falso(es, acoes)
+
+    monkeypatch.setattr(carga_massa, "enviar_lote", enviar_e_escrever)
+    passo(db, es)
+    assert str(estado["nova"]) in es.docs                           # a nota nova chegou pela fila
+    assert es.docs[str(ids[-1])][1]["valor_total"] == 1.0     # a alteração também (versão maior)
+    assert es.docs[str(ids[0])][0] < es.docs[str(ids[-1])][0]
+    with closing(outbox.conectar(db)) as c:
+        assert outbox.contar_pendentes(c) == 0
+    assert integrador.reconciliar(db, es, corrigir=False) == {
+        "faltando_no_elastic": [], "sobrando_no_elastic": [], "divergentes": []}
+
+
+def test_notas_rejeitadas_no_bulk_voltam_pela_fila(db, es):
+    ids = notas_variadas(db, 3)
+    sinais(db)
+    es.rejeitar = {str(ids[1])}
+    passo(db, es)                                             # a carga não grava a rejeitada, o ciclo a reenvia
+    assert sorted(es.docs) == sorted(str(i) for i in ids)
+    assert es.docs[str(ids[1])][0] > es.docs[str(ids[0])][0]  # chegou como evento (versão > V0)
+    with closing(outbox.conectar(db)) as c:
+        assert outbox.contar_pendentes(c) == 0
+
+
+def test_indice_volta_ao_normal_depois_da_carga_mesmo_com_erro(db, es, monkeypatch):
+    notas_variadas(db)
+    sinais(db)
+    es.settings = {"number_of_replicas": "1"}
+
+    def quebra(_es, acoes):
+        raise ESConnectionError("Elastic caiu no meio da carga")
+
+    monkeypatch.setattr(carga_massa, "enviar_lote", quebra)
+    with pytest.raises(ESConnectionError):
+        passo(db, es)
+    assert es.historico_settings[0] == {"refresh_interval": "-1", "number_of_replicas": 0}
+    assert es.settings == {"number_of_replicas": "1"}          # restaurado
+    assert controle.ler("carga_em_andamento", db_path=db) == "1"       # fica marcada: a próxima subida refaz
+    with closing(outbox.conectar(db)) as c:
+        assert outbox.contar_pendentes(c) > 0                   # nada foi dado como aplicado
+
+
+def test_carga_interrompida_e_refeita_na_proxima_subida(db, es, monkeypatch):
+    ids = notas_variadas(db)
+    sinais(db)
+    original = carga_massa.enviar_lote
+    monkeypatch.setattr(carga_massa, "enviar_lote", lambda _es, a: (_ for _ in ()).throw(ESConnectionError("x")))
+    with pytest.raises(ESConnectionError):
+        passo(db, es)
+    # Simula o estado de uma parada brusca, antes do bloco que restaura o índice.
+    configuracao = {"refresh_interval": None, "number_of_replicas": "1"}
+    controle.gravar("carga_config_original", json.dumps(configuracao), db)
+    es.settings = {"refresh_interval": "-1", "number_of_replicas": "0"}
+    monkeypatch.setattr(carga_massa, "enviar_lote", original)
+    passo(db, es)
+    assert sorted(es.docs) == sorted(str(i) for i in ids) and controle.ler("carga_em_andamento", db_path=db) == "0"
+    assert es.settings == {"number_of_replicas": "1"}
+
+
+def test_carga_refeita_sobre_documentos_ja_gravados_conta_conflito_e_nao_falha(db, es):
+    ids = notas_variadas(db)
+    resumo1 = carga_massa.executar(db, es)
+    resumo2 = carga_massa.executar(db, es)
+    assert resumo1["gravados"] == len(ids) and resumo1["conflitos"] == 0
+    assert resumo2["gravados"] == 0 and resumo2["conflitos"] == len(ids) and resumo2["rejeitados"] == []
+    assert sorted(es.docs) == sorted(str(i) for i in ids)
+
+
+def test_so_a_carga_inicial_usa_bulk_indice_populado_segue_pela_conferencia(db, es):
+    notas_variadas(db)
+    sinais(db)
+    passo(db, es)
+    bulks = len(es.lotes_bulk)
+    controle.reenviar_falhas(db)                              # nova sincronização (reativação/DLQ)
+    nova = criar_nota(db)
+    passo(db, es)
+    assert len(es.lotes_bulk) == bulks                        # nenhum bulk novo
+    assert str(nova) in es.docs
+
+
+def test_forcar_tambem_recarrega_em_massa(db, es):
+    ids = notas_variadas(db)
+    sinais(db)
+    passo(db, es)
+    es.docs["999"] = (5, {"id_nota": 999})
+    bulks = len(es.lotes_bulk)
+    controle.gravar("forcar_carga", 1, db)
+    passo(db, es)
+    assert len(es.lotes_bulk) > bulks and "999" not in es.docs
+    assert sorted(es.docs) == sorted(str(i) for i in ids)
+    assert controle.ler("forcar_carga", db_path=db) == "0" and controle.ler("carga_em_andamento", db_path=db) == "0"
+
+
+def test_recriar_indice_marca_que_a_carga_precisa_rodar(db, es):
+    assert controle.ler("carga_em_andamento", db_path=db) == "0"
+    integrador.recriar_indice(db, es)
+    assert controle.ler("carga_em_andamento", db_path=db) == "1"
+
+
+def test_enviar_lote_monta_o_bulk_com_versao_externa_e_separa_conflito_de_rejeicao(monkeypatch):
+    """O `enviar_lote` real, sobre o helper de bulk do cliente, com a resposta do servidor simulada."""
+    from elasticsearch import Elasticsearch
+
+    monkeypatch.setattr(config, "ES_INDEX", "notas_teste")
+    recebido = {}
+
+    def bulk_falso(self, *, operations=None, **kwargs):
+        recebido["operacoes"] = operations
+        meta = ApiResponseMeta(status=200, http_version="1.1", headers=HttpHeaders(), duration=0.0,
+                               node=NodeConfig("http", "localhost", 9200))
+        return ObjectApiResponse(meta=meta, body={"errors": True, "items": [
+            {"index": {"_id": "1", "status": 201}},
+            {"index": {"_id": "2", "status": 409, "error": {"type": "version_conflict_engine_exception"}}},
+            {"index": {"_id": "3", "status": 400, "error": {"type": "strict_dynamic_mapping_exception"}}}]})
+
+    monkeypatch.setattr(Elasticsearch, "bulk", bulk_falso)
+    docs = [{"id_nota": i, "itens": []} for i in (1, 2, 3)]
+    gravados, conflitos, rejeitados = carga_massa.enviar_lote(
+        Elasticsearch("http://localhost:9200"), carga_massa.montar_acoes(docs, 42))
+    assert (gravados, conflitos, rejeitados) == (1, 1, [3])
+    import json
+    linhas = [json.loads(o) if isinstance(o, (bytes, str)) else o for o in recebido["operacoes"]]
+    assert linhas[0]["index"] == {"_index": "notas_teste", "_id": "1", "version": 42, "version_type": "external"}
+    assert linhas[1] == docs[0]

@@ -21,9 +21,9 @@ CONCORRÊNCIA
   `preparar_banco` liga o modo WAL (gravado no arquivo; leitores não bloqueiam o escritor) e todas as conexões
   esperam até `config.SQLITE_TIMEOUT_S` (30 s) por um bloqueio antes de falhar.
 
-O QUE ESTE MÓDULO NÃO FAZ (integrante 7, T7.3): a lógica de estado (`ativar`, `desativar`, `componentes`,
-`situacao`: ativa, desativada ou em falha) e o uso dos sinais pelo publicador e pelo consumidor.
+O estado é calculado a partir dos sinais de vida e das pendências: ativa, desativada, falha ou sincronizando.
 """
+import sqlite3
 import time
 import uuid
 from contextlib import closing
@@ -34,6 +34,8 @@ from src import config
 from src.integracao import outbox
 
 _AGORA_ISO = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+
+VALIDADE_SINAL_S = 8.0
 
 DDL_CONTROLE = [
     f"""CREATE TABLE IF NOT EXISTS integracao_estado (
@@ -96,7 +98,7 @@ def preparar_banco(db_path=None) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Acesso básico às tabelas (a lógica de estado é do integrante 7, T7.3)
+# Acesso básico às tabelas
 # ---------------------------------------------------------------------------
 def _como_texto(valor) -> str:
     if isinstance(valor, bool):          # True/False viram "1"/"0", como as chaves semeadas
@@ -136,3 +138,80 @@ def ler_sinais(db_path=None) -> dict[str, dict]:
     with closing(outbox.conectar(db_path)) as conn:
         linhas = conn.execute("SELECT processo, rabbitmq_ok, visto_em_ms FROM processo_sinal").fetchall()
     return {l["processo"]: {"rabbitmq_ok": bool(l["rabbitmq_ok"]), "visto_em_ms": l["visto_em_ms"]} for l in linhas}
+
+
+def ativada(db_path=None) -> bool:
+    return ler("ativada", db_path=db_path) == "1"
+
+
+def consistente(db_path=None) -> bool:
+    return ler("consistente", db_path=db_path) == "1"
+
+
+def ativar(db_path=None) -> None:
+    if not ativada(db_path):
+        gravar("consistente", 0, db_path)     # só libera escrita depois de sincronizar
+        gravar("resincronizar", 1, db_path)
+        gravar("ativada", 1, db_path)
+
+
+def desativar(db_path=None) -> None:
+    gravar("ativada", 0, db_path)
+    gravar("consistente", 0, db_path)
+
+
+def reenviar_falhas(db_path=None) -> None:
+    """Pede ao publicador que republique o que caiu na DLQ."""
+    gravar("consistente", 0, db_path)
+    gravar("resincronizar", 1, db_path)
+
+
+def elasticsearch_no_ar(es=None) -> bool:
+    from src.persistencia import odm
+
+    try:
+        es = es or odm.get_client()
+        return bool(es.options(request_timeout=2, max_retries=0, retry_on_timeout=False).ping())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def componentes(db_path=None, es=None) -> dict:
+    """{componente: True/False}."""
+    saida = dict.fromkeys(("sqlite", "publicador", "rabbitmq", "consumidor", "elasticsearch"), False)
+    saida["elasticsearch"] = elasticsearch_no_ar(es)
+    try:
+        sinais = ler_sinais(db_path)
+    except (sqlite3.Error, OSError):
+        return saida
+    saida["sqlite"] = True
+    limite_ms = (time.time() - VALIDADE_SINAL_S) * 1000
+    vivos = {nome: sinal for nome, sinal in sinais.items() if sinal["visto_em_ms"] >= limite_ms}
+    saida["publicador"] = "publicador" in vivos
+    saida["consumidor"] = "consumidor" in vivos
+    saida["rabbitmq"] = bool(vivos) and all(sinal["rabbitmq_ok"] for sinal in vivos.values())
+    return saida
+
+
+def situacao(db_path=None, es=None) -> dict:
+    partes = componentes(db_path, es)
+    pendencias, falhas = 0, []
+    ligada = sincronizada = False
+    if partes["sqlite"]:
+        try:
+            ligada, sincronizada = ativada(db_path), consistente(db_path)
+            with closing(outbox.conectar(db_path)) as conn:
+                pendencias = outbox.contar_pendentes(conn)
+                falhas = outbox.listar_falhas(conn)
+        except (sqlite3.Error, OSError):
+            partes["sqlite"] = False
+    if partes["sqlite"] and not ligada:
+        estado = "desativada"
+    elif not all(partes.values()):
+        estado = "falha"
+    elif not sincronizada:
+        estado = "sincronizando"
+    else:
+        estado = "ativa"
+    return {"estado": estado, "pode_escrever": estado == "ativa", "componentes": partes,
+            "pendencias": pendencias, "falhas": falhas}

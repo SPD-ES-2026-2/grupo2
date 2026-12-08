@@ -35,7 +35,7 @@ Sistema híbrido de persistência (**SQLite + Elasticsearch**) para auditoria e 
 | CRUD documental | `elasticsearch-dsl` | `src/persistencia/odm.py` |
 | Desktop | Tkinter (MVC) | `src/aplicacao/desktop/` |
 | Web | FastAPI: `/crud` e `/busca` | `src/aplicacao/servidor.py` |
-| Integração | Outbox, publicador, consumidor, normalizador | `src/integracao/` |
+| Integração | Outbox, publicador, consumidor, controle e carga em massa | `src/integracao/` |
 
 ## Pré-requisitos
 
@@ -68,13 +68,13 @@ Este passo manual é opcional: `python -m src.aplicacao.servidor` e `python -m s
 
 Escolha **uma** das opções.
 
-**Opção A — só o Elasticsearch.** É o suficiente para `/busca`, `/crud` e a carga inicial.
+**Opção A — só o Elasticsearch.** Atende consultas web a um índice já carregado.
 
 ```bash
 docker compose -f infra/docker-compose.yml up -d elasticsearch
 ```
 
-**Opção B — Elasticsearch + RabbitMQ.** Necessária para a sincronização por eventos (publicador e consumidor).
+**Opção B — Elasticsearch + RabbitMQ.** Necessária para a carga inicial e a integração contínua.
 
 ```bash
 docker compose -f infra/docker-compose.yml up -d elasticsearch rabbitmq
@@ -88,23 +88,11 @@ Espere o Elasticsearch ficar pronto (leva de 30 a 60 segundos):
 curl http://localhost:9200
 ```
 
-> **Alternativa com script.** `infra/iniciar.sh` (Linux/macOS) sobe o Elasticsearch e o RabbitMQ. O `infra/iniciar.bat` (Windows) sobe o Elasticsearch. A opção `--popular` carrega o Elasticsearch a partir do SQLite já inicializado. Use os comandos `docker compose` acima para selecionar os mesmos serviços em qualquer sistema.
-
-<!-- [E2 T2.1 T2.3] Reescrever: não há passo manual. `python -m src.aplicacao.servidor` cria `database/db_relacional` (se faltar), sobe a integração e, com o índice novo, executa a CARGA EM MASSA. Informe o tempo medido (T6.3). -->
 ### 3. Carga inicial: SQLite → Elasticsearch
 
-```bash
-python -m src.integracao.integrador
-```
+Com Elasticsearch e RabbitMQ em execução, inicie os dois processos do passo 5. O publicador faz a carga em massa quando cria ou recria o índice. Em uma base já carregada, a integração compara os documentos com o SQLite e envia as diferenças pela fila.
 
-Esse é o modo **`bootstrap`** (padrão): normaliza os dados e indexa as notas do SQLite no Elasticsearch, usando `id_nota` como `_id`.
-
-- Se o índice **já tiver documentos**, o comando se recusa a rodar (`RuntimeError`), porque a carga apaga e recria o índice.
-- Para refazer a carga mesmo assim, use `--forcar`. Antes de apagar o índice, ele importa para o SQLite as notas que existem só no Elasticsearch.
-
-```bash
-python -m src.integracao.integrador --forcar
-```
+Para recriar o índice e esvaziar a fila de integração e a DLQ antes de carregar novamente, pare o publicador em execução e inicie-o com `python -m src.integracao.publicador --forcar`. Use a mesma configuração de banco, índice e RabbitMQ nos dois processos.
 
 ### 4. Subir o servidor web
 
@@ -114,32 +102,21 @@ python -m src.aplicacao.servidor
 
 O servidor escuta em `0.0.0.0:8000`, com recarga automática. Para acessar de outra máquina da rede, use `http://<ip-da-máquina>:8000`.
 
-<!-- [E2 T2.3] Deixa de ser opcional: o servidor inicia publicador e consumidor. Os comandos `python -m src.integracao.publicador` e `consumidor` só servem para depuração isolada. -->
-### 5. (Opcional) Sincronização contínua por eventos
+### 5. Sincronização contínua por eventos
 
-Exige o RabbitMQ (opção B do passo 2). Abra **um terminal para cada processo**:
+Com a infraestrutura da opção B, abra um terminal para cada processo. Ambos preparam o SQLite local na inicialização.
 
 ```bash
-# uma única vez: cria a tabela outbox_evento e os triggers no SQLite
-python -m src.integracao.outbox --instalar
-
-# terminal 1: lê o outbox do SQLite e publica no RabbitMQ
-python -m src.integracao.publicador
-
-# terminal 2: consome do RabbitMQ, normaliza e grava no Elasticsearch
 python -m src.integracao.consumidor
 ```
 
-> `outbox --instalar` instala os gatilhos no banco local. Para testar a sincronização com outra base, configure `DB_RELACIONAL_PATH` com um caminho novo, inicialize a cópia e use esse mesmo caminho no desktop, no integrador e no publicador.
-
-Utilitários do integrador:
-
 ```bash
-python -m src.integracao.integrador --sentido elastic-para-relacional   # importa para o SQLite as notas criadas só no Elastic
-python -m src.integracao.integrador --sentido reconciliar               # compara SQLite x Elastic e lista divergências
-python -m src.integracao.integrador --sentido reconciliar --corrigir    # enfileira eventos no outbox para corrigir
-python -m src.integracao.outbox --status                                # quantos eventos estão pendentes
+python -m src.integracao.publicador
 ```
+
+Use `python -m src.integracao.outbox --status` para consultar o número de notas pendentes. Se usar outro banco, aponte `DB_RELACIONAL_PATH` para o mesmo arquivo SQLite existente em todos os processos.
+
+A página `/integracao` e a inicialização dos processos pelo servidor fazem parte de T2.1 e T2.2.
 
 ### 6. (Opcional) Desktop MVC
 
@@ -188,7 +165,7 @@ python -m pytest
 | :--- | :--- | :--- | :--- |
 | `tests/test_persistencia.py` | Integrante 6 | classes de domínio (`models.py`), CRUD e integridade do `orm.py`, validação, mapping e CRUD do `odm.py`, `montar_documentos` e a carga relacional → Elastic | SQLite temporário; as classes `TestOdmComElasticsearch` e `TestIntegradorComElasticsearch` precisam do Elasticsearch |
 | `tests/test_busca.py` | Integrante 6 | `rapidfuzz`, consultas, serviço e validação da API `/busca` | nada (dublês) |
-| `tests/test_integracao.py` | Integrante 7 | normalização, outbox, publicador, consumidor, sincronização inversa, bootstrap e reconciliação | nada (Elasticsearch simulado e `TestRabbitBroker`) |
+| `tests/test_integracao.py` | Integrante 7 | outbox, estados, publicador, consumidor, DLQ, reconciliação e carga em massa | Elasticsearch simulado e `TestRabbitBroker` |
 | `tests/test_api_rest.py` | Integrante 5 | API REST `/crud/api/notas` | Elasticsearch (pulado se estiver fora do ar) |
 | `tests/test_desktop_mvc.py` | Integrante 3 | desktop MVC e CRUD relacional | SQLite temporário; os testes de janela precisam do Tkinter |
 
@@ -229,10 +206,10 @@ src/
     odm.py                   mapping + CRUD documental (elasticsearch-dsl)
   integracao/
     integrador.py            carga inicial, sincronização nos dois sentidos, reconciliação
-    normalizador.py          limpeza de CPF/CNPJ, GTIN, texto, números e datas
+    carga_massa.py           carga inicial em lotes com versão externa
     outbox.py                Transactional Outbox (tabela e triggers no SQLite)
     publicador.py            outbox -> RabbitMQ
-    consumidor.py            RabbitMQ -> normalização -> Elasticsearch
+    consumidor.py            RabbitMQ -> Elasticsearch
     eventos.py               contrato dos eventos (Pydantic)
     config_mensageria.py     exchange, fila, DLQ e retentativas
   aplicacao/
@@ -260,7 +237,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 | 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** — entrega 2 (T4.1 a T4.4: totais calculados, nota completa em uma transação, ordem e filtro por id, mapping sem `origem` e `tipo_pessoa`) implementada em `orm.py` e `odm.py`. Pendente: adaptar os chamadores e os testes aos contratos novos (integrantes 3, 5, 6 e 7). |
 | 5 | Mateus Silva | API REST e página `/crud` | **Pronto** |
 | 6 | Mateus Almeida | Testes unitários: classes de domínio, repositórios ORM/ODM, integrador e busca | **Pronto**|
-| 7 | Moisés Ferreira | Normalização, sincronização bidirecional, outbox e mensageria | **Pronto** |
+| 7 | Moisés Ferreira | Integração contínua, RabbitMQ, DLQ e carga em massa (T7.1 a T7.11) | **Pronto** no escopo T7. Validação com Elasticsearch e RabbitMQ reais pendente. |
 | 8 | Mateus Almeida | Busca `/busca` | **Pronto** |
 | — | Marcelo Akira Inuzuka | Inicialização do repositório | Registrado |
 
@@ -315,7 +292,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - 03/12 (`8dcc376`, `e83077c`, `9ca33d8`, `f0f7caa`): RabbitMQ no Docker Compose, FastStream no `requirements.txt`, variáveis de conexão em `src/config.py` e RabbitMQ no `iniciar.sh`.
 - 04/12: `0e37d0b` (configuração de mensageria, fila durável, DLQ e retentativas), `1a9beac` (normalizador de CPF/CNPJ, GTIN, texto, números e datas), `4fa1599` (normalização ligada ao integrador), `6e9c9ac` (outbox e publicador), `488118e` (consumidor com retentativas, DLQ e idempotência), `9892d0e` (sincronização Elasticsearch → SQLite), `ed4d2ce` (bootstrap seguro e reconciliação), `bc89a97` (contrato dos eventos) e `8d93122` (testes de integração).
 - **Validação:** testes sem Docker, com Elasticsearch simulado e `TestRabbitBroker`; normalização aplicada às 33.699 notas sem erro.
-- **Pendências:** validar com RabbitMQ e Elasticsearch reais, definir o reprocessamento da DLQ e tornar a proteção por `event_id` durável entre reinícios. Os triggers são instalados na base local.
+- **Entrega 2:** integração e carga em massa portadas da versão finalizada para a base `5f06b13`. A validação com serviços reais e as conexões com as telas ficam nas tarefas T6.3, T2.1, T2.2 e T5.3.
 - **Relatório:** [docs/moises-ferreira.md](docs/moises-ferreira.md)
 
 #### Marcelo Akira Inuzuka — inicialização do repositório
@@ -359,21 +336,15 @@ itens          nested  { id_produto: keyword,
 - `vendedor` e `comprador` são `Object` (não `Nested`); valores monetários são `Double`; o nome original fica em `nome.keyword`.
 - Os campos `origem` e `tipo_pessoa` foram removidos (RN20). Um índice criado antes disso mantém o mapping antigo até ser recriado (apague o índice uma vez e deixe a carga recriá-lo).
 
-<!-- [E2 T2.3 RN17 RN19] Todo o texto desta seção descreve o desenho anterior (sentido inverso, `origem`, normalização, `bootstrap`). Reescreva a partir da especificação da entrega 2. -->
 ## Integração entre os bancos
 
-```
-SQLite ──triggers──> outbox_evento ──publicador──> RabbitMQ ──consumidor──> Elasticsearch
-                                                      │
-                                                      └─(falha/esgotou tentativas)─> DLQ
+```text
+SQLite → triggers → outbox → RabbitMQ → consumidor → Elasticsearch
 ```
 
-- **Carga inicial (`bootstrap`):** copia as notas do SQLite para o Elasticsearch **já normalizadas**, com `_id` = `id_nota`. Recusa-se a apagar um índice que já tem documentos, salvo com `--forcar`.
-- **Sincronização contínua:** `INSERT`, `UPDATE` e `DELETE` em `nota_fiscal` e `item_nota`, e `UPDATE` em `participante` e `produto`, gravam um evento (`nota.criada`, `nota.atualizada`, `nota.excluida`) no outbox, na mesma transação. O publicador envia os eventos pendentes ao RabbitMQ, e o consumidor normaliza e grava no Elasticsearch.
-- **Garantias do consumidor:** confirma a mensagem só depois de gravar; erros transitórios são repetidos com espera crescente (1 s, 2 s, 4 s…); erros permanentes e tentativas esgotadas vão para a DLQ `notas.elasticsearch.dlq`; duplicatas e eventos fora de ordem são tratados por `event_id` e pela versão externa do Elasticsearch.
-- **Sentido inverso:** `--sentido elastic-para-relacional` importa para o SQLite as notas com `origem="elastico"`, em uma transação, sem duplicar em reexecuções.
-- **Reconciliação:** `--sentido reconciliar` aponta notas faltando, sobrando ou divergentes; com `--corrigir`, enfileira eventos no outbox. É uma rede de segurança, não o mecanismo principal.
-- **Fonte da verdade:** para notas com `origem="relacional"`, é o SQLite. Edições dessas notas feitas pelo `/crud` podem ser revertidas pelos eventos ou pela reconciliação.
+- O SQLite é a origem dos dados. Os gatilhos registram as alterações no outbox na mesma transação. O consumidor grava os documentos como vieram do SQLite, com `id_nota` como identificador e o id do outbox como versão externa.
+- A carga inicial e `--forcar` enviam lotes diretamente ao Elasticsearch com a versão do snapshot SQLite. Alterações posteriores seguem pela fila, com versões maiores. A carga pode ser retomada após interrupção.
+- Na reativação, o publicador compara as bases e enfileira as diferenças. Falhas de entrega ficam no outbox para consulta e reenvio. A função `controle.situacao()` informa o estado; `outbox.situacao_da_nota()` informa o resultado por nota.
 
 ## Busca de auditoria (integrante 8)
 

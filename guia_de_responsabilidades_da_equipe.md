@@ -112,21 +112,15 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ---
 
-<!-- [E2 T2.3] O título e o escopo mudam: "Middleware Integrador e Integração Contínua" (REF-A, guia linhas 111 a 123): sem saneamento/normalização, SQLite como única origem, estados, /integracao, ‑‑forcar,
-     conferência na reativação e carga em massa. Atualize o ESTADO só depois de executar as verificações (AGENTS.md, itens 3 e 4) e registre o commit que o sustenta. -->
-### Integrante 7 — Middleware Integrador e Saneamento de Dados
+### Integrante 7 — Middleware Integrador e Integração Contínua
 
 * **Responsável** — Moisés Ferreira.
-* **Estado** — **Parcial**. Em `54a0522` (autor no Git: `Moises Protazio`), foi implementada a carga inicial SQLite → Elasticsearch com `id_nota` como `_id` e preparado o ponto de entrada para a normalização. `normalizar_nota` com a normalização ativada e `sincronizar_elastic_para_relacional` ainda lançam `NotImplementedError`. Falta concluir esses fluxos e a sincronização incremental.
-* **Arquivo:** `src/integracao/integrador.py`
-* **Responsabilidades:**
-  1. Completar o pipeline de sincronização bidirecional/incremental entre o banco relacional (`db_relacional`) e o Elasticsearch.
-  2. **Normalização obrigatória dos dados sujos:**
-     * **Documentos (`documento`):** Remover máscaras/prefixos (`CNPJ:`, `CPF:`, pontos, traços, barras), preencher zeros à esquerda e deduzir o tipo de pessoa (`11` dígitos = `PF`; `14` dígitos = `PJ`).
-     * **Produtos (`gtin`):** Validar tamanho (`8`, `12`, `13` ou `14` dígitos) e limpar espaços/caracteres inválidos.
-     * **Textos (`nome` e `nome_produto`):** Padronizar caixa, espaços extras e acentuação.
-     * **Numéricos e Datas:** Converter `quantidade` e `valor_unitario` (armazenados como `VARCHAR` no SQLite) para `float` e padronizar `data_emissao`.
-  3. **Prevenção de duplicatas:** Usar `id_nota` como `_id` estável, como na carga inicial, e garantir que reexecuções da sincronização incremental atualizem os registros existentes.
+* **Estado** — **Pronto** no escopo T7. A implementação da entrega 2 foi portada da versão finalizada para `5f06b13`. Evidências em `src/integracao/` e `tests/test_integracao.py`. Validação com Elasticsearch e RabbitMQ reais pendente.
+* **T7.1 e T7.2** — Documentos no formato do SQLite, com outbox instalado automaticamente e versões crescentes baseadas no id do evento.
+* **T7.3 a T7.7** — Estados persistidos, sinais de vida, reativação com reconciliação, recarga forçada, reenvio de falhas e acompanhamento por nota.
+* **T7.8 a T7.11** — Testes de integração; leitura em lotes e carga paralela com a versão do snapshot, retomada, contagem e fechamento do outbox.
+* **Dependências da equipe** — A execução pelo servidor e a página `/integracao` são de T2.1 e T2.2. O aviso de sincronização na tela é de T5.3. A validação de ponta a ponta com serviços reais é de T6.3.
+* **Relatório** — [docs/moises-ferreira.md](docs/moises-ferreira.md).
 
 ---
 
@@ -166,10 +160,9 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 ## 4. Atualizações da versão mesclada (leia antes de começar)
 
-* **Comandos atuais** — `python -m database.scripts.inicializar_banco` cria o SQLite local. `bash infra/iniciar.sh --popular` (ou `infra\iniciar.bat --popular`) usa essa base para a primeira carga no Elasticsearch. `python -m src.aplicacao.servidor` abre as interfaces web.
+* **Comandos atuais** — A carga inicial é coordenada por `python -m src.integracao.publicador` com `python -m src.integracao.consumidor` em execução. O servidor abre as interfaces web.
 * **Configuração:** `src/config.py` (banco, URL/índice do Elastic, porta). Os módulos leem `config.X` na hora da chamada.
-* **Carga relacional → Elastic:** apaga o índice e recria do zero a cada execução (vale só o que vem do relacional).
+* **Carga relacional → Elasticsearch** — A carga em massa roda para índice criado ou recriado, recarga forçada ou recuperação de uma carga incompleta.
 * **`orm.py` e `odm.py`** — o CRUD usa SQLAlchemy e `elasticsearch-dsl`. Na entrega 2 o contrato do `orm.py` mudou (totais calculados, nota completa em uma transação, `ErroRegra`, `ordem` e filtros por id) e o `odm.py` perdeu `origem` e `tipo_pessoa` e passou a exigir `id_nota`; as interfaces dos integrantes 3 e 5 precisam acompanhar. O `odm.py` expõe `create_nota_doc`, `read_nota_doc`, `read_notas_doc`, `count_notas_doc`, `update_nota_doc`, `delete_nota_doc` e `create_notas_doc_em_lote`.
-* **Integrante 7 — normalização** — mantenha o parâmetro `desativar_normalizacao` em `normalizar_nota`. Use `True` para preservar os dados de origem e `False` para aplicar a normalização. A carga atual roda com `True`. A opção `--normalizar` e o sentido inverso ainda acionam funções pendentes.
 * **Páginas web:** `/crud` (integrante 5) e `/busca` (integrante 8) são URLs distintas servidas por `src/aplicacao/servidor.py`.
 * **Mapping:** documentado no `README.md` e no topo de `src/persistencia/odm.py`.
