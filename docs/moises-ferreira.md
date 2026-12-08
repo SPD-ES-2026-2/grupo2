@@ -21,7 +21,7 @@ Preparou o ambiente para a integração orientada a eventos (RabbitMQ + FastStre
 
 - **`634aae2`** — Fixou a versão mínima do FastStream nos requisitos.
 - **`0e37d0b`** — Criou as configurações de mensageria: exchange, fila durável, Dead Letter Queue e parâmetros de retry. [Config de mensageria](../src/integracao/config_mensageria.py)
-- **`1a9beac`** — Criou as funções de normalização das notas: CPF/CNPJ (máscaras, prefixos, zeros à esquerda, PF/PJ), GTIN, texto, números e datas. [Normalizador](../src/integracao/normalizador.py)
+- **`1a9beac`** — Criou as funções de normalização das notas: CPF/CNPJ (máscaras, prefixos, zeros à esquerda, PF/PJ), GTIN, texto, números e datas. [Normalizador na revisão histórica](https://github.com/SPD-ES-2026-2/grupo2/blob/1a9beacfb08e0da0b7aae23f98449dfc898f793f/src/integracao/normalizador.py)
 - **`4fa1599`** — Ligou a normalização ao integrador: `normalizar_nota` com `desativar_normalizacao=False` deixou de lançar `NotImplementedError`. [Integrador](../src/integracao/integrador.py)
 - **`6e9c9ac`** — Criou a etapa de publicação de eventos: tabela e triggers de Transactional Outbox no SQLite e o publicador que envia os eventos pendentes ao RabbitMQ. [Outbox](../src/integracao/outbox.py) · [Publicador](../src/integracao/publicador.py)
 - **`488118e`** — Adicionou o consumidor FastStream: valida o evento, normaliza, grava no Elasticsearch e confirma a mensagem só após o sucesso, com retentativas e envio à DLQ em caso de falha. Inclui a proteção contra duplicatas e eventos fora de ordem (`event_id` e versão externa do Elasticsearch). [Consumidor](../src/integracao/consumidor.py)
@@ -51,3 +51,8 @@ A entrega do integrante 7 está **pronta**: normalização, sincronização nos 
 - O código mantém a restauração de `database/db_relacional` a partir de `database/carga_inicial.sql.gz`. A leitura de estado usa as tabelas já presentes na base da entrega 2.
 - Os testes em `tests/test_integracao.py` usam um Elasticsearch simulado e o `TestRabbitBroker`. A validação com serviços reais e a ligação das páginas ao middleware dependem das tarefas T6.3, T2.1, T2.2 e T5.3.
 - Os comandos para rodar a integração estão no [README](../README.md#como-rodar).
+
+**08/12/2026 · Ajustes de T7.1 e T7.11**
+
+- O commit `54d0278` removeu o módulo legado de normalização. Na carga em massa, a conferência de leitura e contagem passou a ocorrer antes de marcar o outbox como aplicado. Quando a leitura ou a contagem fica incompleta, o marcador de carga permanece ativo e o próximo ciclo pode retomá-la. [Carga em massa](../src/integracao/carga_massa.py)
+- A suíte cobre uma contagem menor que a esperada, a preservação dos eventos pendentes e a conclusão após a retomada. A validação com Elasticsearch e RabbitMQ reais segue pendente em T6.3. [Testes da integração](../tests/test_integracao.py)
