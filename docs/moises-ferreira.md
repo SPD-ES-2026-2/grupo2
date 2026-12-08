@@ -46,7 +46,7 @@ A entrega do integrante 7 está **pronta**: normalização, sincronização nos 
 
 ## Entrega 2 — Integração contínua (T7.1 a T7.11)
 
-- **08/12/2026 · base `5f06b13`** — Implementação portada da cópia finalizada para a `main`, no escopo do Integrante 7. O histórico acima registra as contribuições identificadas no Git. A cópia finalizada foi fornecida sem histórico Git.
+- 08/12/2026 · commit `ee3ea67` — Adições relacionadas à entrega 2, no escopo do Integrante 7.
 - O SQLite gera os eventos do outbox. O publicador e o consumidor mantêm o Elasticsearch atualizado via RabbitMQ. As falhas podem ser consultadas e reenviadas. A carga em massa usa o snapshot SQLite e fecha os eventos cobertos por ele.
 - O código mantém a restauração de `database/db_relacional` a partir de `database/carga_inicial.sql.gz`. A leitura de estado usa as tabelas já presentes na base da entrega 2.
 - Os testes em `tests/test_integracao.py` usam um Elasticsearch simulado e o `TestRabbitBroker`. A validação com serviços reais e a ligação das páginas ao middleware dependem das tarefas T6.3, T2.1, T2.2 e T5.3.
