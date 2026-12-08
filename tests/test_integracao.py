@@ -681,6 +681,32 @@ def test_carga_usa_o_tamanho_de_lote_configurado(db, es, monkeypatch):
     assert sorted(es.lotes_bulk) == [1, 2, 2]
 
 
+def test_carga_com_contagem_incompleta_preserva_pendencias_e_retoma(db, es, monkeypatch):
+    ids = notas_variadas(db)
+    sinais(db)
+
+    def contar_com_nota_faltando(index):
+        es.docs.pop(str(ids[-1]))
+        return {"count": len(es.docs)}
+
+    with monkeypatch.context() as durante_carga:
+        durante_carga.setattr(es, "count", contar_com_nota_faltando)
+        with pytest.raises(RuntimeError, match="Contagem incompleta"):
+            passo(db, es)
+
+    assert controle.ler("carga_em_andamento", db_path=db) == "1"
+    assert controle.situacao(db, es)["estado"] == "sincronizando"
+    with closing(outbox.conectar(db)) as conn:
+        assert outbox.contar_pendentes(conn) == len(ids)
+
+    assert passo(db, es) == 0
+    assert set(es.docs) == {str(id_nota) for id_nota in ids}
+    assert controle.ler("carga_em_andamento", db_path=db) == "0"
+    assert controle.consistente(db)
+    with closing(outbox.conectar(db)) as conn:
+        assert outbox.contar_pendentes(conn) == 0
+
+
 def test_primeiro_evento_tem_versao_maior_que_a_carga_com_outbox_vazio(db, es):
     id_nota = criar_nota(db)
     with closing(outbox.conectar(db)) as conn, conn:

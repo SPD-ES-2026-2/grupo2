@@ -209,7 +209,7 @@ src/
     orm.py                   CRUD relacional (SQLAlchemy)
     odm.py                   mapping + CRUD documental (elasticsearch-dsl)
   integracao/
-    integrador.py            carga inicial, sincronização nos dois sentidos, reconciliação
+    integrador.py            preparação do índice e reconciliação do SQLite para o Elasticsearch
     carga_massa.py           carga inicial em lotes com versão externa
     outbox.py                Transactional Outbox (tabela e triggers no SQLite)
     publicador.py            outbox -> RabbitMQ
@@ -298,6 +298,7 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 - 04/12: `0e37d0b` (configuração de mensageria, fila durável, DLQ e retentativas), `1a9beac` (normalizador de CPF/CNPJ, GTIN, texto, números e datas), `4fa1599` (normalização ligada ao integrador), `6e9c9ac` (outbox e publicador), `488118e` (consumidor com retentativas, DLQ e idempotência), `9892d0e` (sincronização Elasticsearch → SQLite), `ed4d2ce` (bootstrap seguro e reconciliação), `bc89a97` (contrato dos eventos) e `8d93122` (testes de integração).
 - **Validação:** testes sem Docker, com Elasticsearch simulado e `TestRabbitBroker`; normalização aplicada às 33.699 notas sem erro.
 - **Entrega 2:** integração e carga em massa portadas da versão finalizada para a base `5f06b13`. A validação com serviços reais e as conexões com as telas ficam nas tarefas T6.3, T2.1, T2.2 e T5.3.
+- **T7.1 e T7.11** — O módulo legado de normalização foi removido. Se a conferência da carga em massa encontrar uma leitura incompleta ou menos documentos que o esperado no Elasticsearch, a integração mantém a carga pendente para retomada e preserva as pendências do outbox.
 - **Relatório:** [docs/moises-ferreira.md](docs/moises-ferreira.md)
 
 #### Marcelo Akira Inuzuka — inicialização do repositório

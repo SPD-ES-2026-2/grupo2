@@ -202,13 +202,15 @@ def executar(db_path=None, es=None, *, lote: int | None = None, threads: int | N
         _aplicar_config(es, original)
         controle.gravar("carga_config_original", "", db_path)
     es.indices.refresh(index=config.ES_INDEX)
-    fechar_outbox(db_path, v0, resumo["rejeitados"])
     no_elastic = es.count(index=config.ES_INDEX)["count"]
-    esperado = resumo["lidas"] - len(resumo["rejeitados"])
-    if resumo["lidas"] < total:
-        log.warning("%s nota(s) não lidas (sem vendedor/comprador/produto?)", total - resumo["lidas"])
+    if resumo["lidas"] != total:
+        raise RuntimeError(f"Leitura incompleta da carga em massa: {resumo['lidas']} de {total} notas do SQLite.")
+    esperado = total - len(resumo["rejeitados"])
     if no_elastic < esperado:
-        log.warning("contagem: Elasticsearch=%s, esperado>=%s; a conferência seguinte corrige", no_elastic, esperado)
+        raise RuntimeError(
+            f"Contagem incompleta da carga em massa: Elasticsearch={no_elastic}, mínimo esperado={esperado}."
+        )
+    fechar_outbox(db_path, v0, resumo["rejeitados"])
     controle.gravar("carga_em_andamento", 0, db_path)
     resumo.update(versao=v0, total=total, no_elastic=no_elastic, segundos=round(time.monotonic() - inicio, 1))
     log.info("carga em massa concluída: %s", {k: (len(v) if isinstance(v, list) else v) for k, v in resumo.items()})

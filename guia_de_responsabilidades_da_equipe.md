@@ -117,9 +117,9 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 * **Responsável** — Moisés Ferreira.
 * **Estado** — **Pronto** no escopo T7. A implementação da entrega 2 foi portada da versão finalizada para `5f06b13`. Evidências em `src/integracao/` e `tests/test_integracao.py`. Validação com Elasticsearch e RabbitMQ reais pendente.
-* **T7.1 e T7.2** — Documentos no formato do SQLite, com outbox instalado automaticamente e versões crescentes baseadas no id do evento.
+* **T7.1 e T7.2** — Documentos no formato do SQLite, módulo legado de normalização removido, outbox instalado automaticamente e versões crescentes baseadas no id do evento.
 * **T7.3 a T7.7** — Estados persistidos, sinais de vida, reativação com reconciliação, recarga forçada, reenvio de falhas e acompanhamento por nota.
-* **T7.8 a T7.11** — Testes de integração; leitura em lotes e carga paralela com a versão do snapshot, retomada, contagem e fechamento do outbox.
+* **T7.8 a T7.11** — Testes de integração, leitura em lotes e carga paralela com a versão do snapshot. A conferência de leitura e contagem antecede o fechamento do outbox. Uma carga incompleta conserva o marcador para retomada.
 * **Dependências da equipe** — A execução pelo servidor e a página `/integracao` são de T2.1 e T2.2. O aviso de sincronização na tela é de T5.3. A validação de ponta a ponta com serviços reais é de T6.3.
 * **Relatório** — [docs/moises-ferreira.md](docs/moises-ferreira.md).
 
