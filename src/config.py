@@ -9,12 +9,33 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 
-# Banco relacional SQLite (arquivos SEM extensão).
-#   db_relacional: base inicial versionada no Git; o sistema nunca escreve nela.
-#   db_local:      cópia de trabalho, criada na primeira execução e ignorada pelo Git.
-DB_BASE_PATH = BASE_DIR / "database" / "db_relacional"
-DB_LOCAL_PATH = BASE_DIR / "database" / "db_local"
-DB_RELACIONAL_PATH = Path(os.getenv("DB_RELACIONAL_PATH", DB_LOCAL_PATH))
+# Banco relacional SQLite (arquivo SEM extensão).
+#   carga_inicial.sql.gz: base de demonstração versionada no Git (somente leitura, CA15).
+#   db_relacional:        cópia de trabalho, criada na primeira execução (`garantir_banco`) e ignorada pelo Git.
+DB_RELACIONAL_PADRAO = BASE_DIR / "database" / "db_relacional"
+DB_RELACIONAL_PATH = Path(os.getenv("DB_RELACIONAL_PATH", DB_RELACIONAL_PADRAO))
+
+# Espera por bloqueio do SQLite (segundos), usada em todas as conexões.
+SQLITE_TIMEOUT_S = float(os.getenv("SQLITE_TIMEOUT_S", "30"))
+if SQLITE_TIMEOUT_S == int(SQLITE_TIMEOUT_S):
+    SQLITE_TIMEOUT_S = int(SQLITE_TIMEOUT_S)
+
+
+def usa_banco_padrao(caminho=None) -> bool:
+    """True se `caminho` (ou `DB_RELACIONAL_PATH`) é a cópia local padrão. Compara caminhos resolvidos."""
+    alvo = DB_RELACIONAL_PATH if caminho is None else caminho
+    return Path(alvo).resolve() == Path(DB_RELACIONAL_PADRAO).resolve()
+
+
+def exigir_banco_relacional(caminho=None) -> Path:
+    """Devolve o caminho do SQLite existente. Nunca cria arquivo: o SQLite criaria um vazio e sem tabelas."""
+    alvo = Path(DB_RELACIONAL_PATH if caminho is None else caminho)
+    if not alvo.is_file():
+        raise FileNotFoundError(
+            f"Banco relacional não encontrado em {alvo}. Crie-o com: python -m database.scripts.inicializar_banco"
+        )
+    return alvo
+
 
 # Elasticsearch (container de infra/docker-compose.yml, sem segurança).
 ES_URL = os.getenv("ES_URL", "http://localhost:9200")

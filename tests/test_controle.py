@@ -1,7 +1,6 @@
 """Tabelas de controle, modo WAL, espera por bloqueio e pontos de entrada (T1.1 e T1.2, integrante 1)."""
 
 import hashlib
-import runpy
 import sqlite3
 import sys
 import threading
@@ -234,35 +233,60 @@ def test_com_wal_quem_le_nao_e_bloqueado_por_quem_escreve(banco):
 
 # --- pontos de entrada ---------------------------------------------------------------------------------
 
-def _rodar_servidor_como_script(monkeypatch):
-    """Executa o bloco `if __name__ == "__main__"` de servidor.py (sem subir o uvicorn de verdade)."""
-    monkeypatch.delitem(sys.modules, "src.aplicacao.servidor", raising=False)   # evita o aviso do runpy
-    runpy.run_module("src.aplicacao.servidor", run_name="__main__")
+def _subir_o_servidor(monkeypatch, durante=None):
+    """Executa o `lifespan` do servidor (é nele que `controle.preparar_banco` roda, T2.1), sem subir o uvicorn.
+
+    O publicador e o consumidor viram tarefas ociosas: aqui só interessa o preparo do banco.
+    """
+    import asyncio
+    import importlib
+    import types
+
+    from fastapi import APIRouter
+
+    # `servidor.py` importa `api_integracao` (T2.2, integrante 2). Enquanto esse módulo não existir, um roteador
+    # vazio ocupa o lugar só durante o teste, para que a entrega do integrante 1 não dependa da de outro.
+    try:
+        importlib.import_module("src.aplicacao.api_integracao")
+    except ModuleNotFoundError:
+        substituto = types.ModuleType("src.aplicacao.api_integracao")
+        substituto.router = APIRouter()
+        monkeypatch.setitem(sys.modules, "src.aplicacao.api_integracao", substituto)
+
+    from src.aplicacao import servidor
+    from src.integracao import consumidor, publicador
+
+    async def ocioso():
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(publicador, "executar", ocioso)
+    monkeypatch.setattr(consumidor, "executar", ocioso)
+
+    async def rodar():
+        async with servidor.ciclo_de_vida(servidor.app):
+            return durante() if durante else None
+
+    return asyncio.run(rodar())
 
 
 def test_servidor_prepara_o_banco_antes_de_subir(tmp_path, monkeypatch):
     destino = tmp_path / "database" / "db_relacional"
     monkeypatch.setattr(config, "DB_RELACIONAL_PADRAO", destino)
     monkeypatch.setattr(config, "DB_RELACIONAL_PATH", destino)
-    subiu = []
-    import uvicorn
-    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: subiu.append(
-        _consulta(destino, "PRAGMA journal_mode")))   # no momento de subir, a cópia já existe e está em WAL
 
-    _rodar_servidor_como_script(monkeypatch)
+    # no momento em que o servidor está no ar, a cópia já existe e está em WAL
+    modo = _subir_o_servidor(monkeypatch, durante=lambda: _consulta(destino, "PRAGMA journal_mode"))
 
-    assert subiu == [[("wal",)]]
+    assert modo == [("wal",)]
 
 
 def test_servidor_informa_banco_ausente_sem_criar_arquivo(tmp_path, monkeypatch):
     outro = tmp_path / "outro_banco"
     monkeypatch.setattr(config, "DB_RELACIONAL_PADRAO", tmp_path / "db_relacional")
     monkeypatch.setattr(config, "DB_RELACIONAL_PATH", outro)
-    import uvicorn
-    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("não deveria subir sem banco"))
 
-    with pytest.raises(SystemExit, match="inicializar_banco"):
-        _rodar_servidor_como_script(monkeypatch)
+    with pytest.raises(FileNotFoundError, match="inicializar_banco"):
+        _subir_o_servidor(monkeypatch, durante=lambda: pytest.fail("não deveria subir sem banco"))
     assert not outro.exists()
 
 

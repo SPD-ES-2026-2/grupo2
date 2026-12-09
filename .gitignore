@@ -20,3 +20,5 @@ venv/
 /database/db_relacional-shm
 # Pasta temporária da restauração (some sozinha; só sobra se o processo for morto no meio).
 /database/.restaurando_*/
+#arquivo de testes
+consultar_banco.py
