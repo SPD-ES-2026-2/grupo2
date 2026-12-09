@@ -29,11 +29,10 @@ class CandidatosReq(BaseModel):
     data_final: str | None = None
 
 
-# [E2 T8.1] Acrescente `nome: str | None = None` (o front devolve o nome do par "GTIN : nome"). E na rota `/api/documentos` use `s.model_dump(exclude_none=True)` para que o
-# serviço veja `nome` só quando existir. Não torne `nome` obrigatório: quebraria `tests/test_busca.py` e clientes antigos.
 class Selecionado(BaseModel):
     coluna: str
     valor: str
+    nome: str | None = None
 
 
 class DocumentosReq(BaseModel):
@@ -83,6 +82,6 @@ def api_documentos(req: DocumentosReq):
     if any(s.coluna not in validas for s in req.selecionados):
         raise HTTPException(422, "Coluna desconhecida.")
     try:
-        return servico.documentos([s.model_dump() for s in req.selecionados], ini, fim)
+        return servico.documentos([s.model_dump(exclude_none=True) for s in req.selecionados], ini, fim)
     except ESConnectionError:
         raise HTTPException(503, "Elasticsearch indisponível.")

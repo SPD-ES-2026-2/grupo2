@@ -11,11 +11,6 @@ def so_digitos(t: str) -> str:
     return re.sub(r"\D", "", t)
 
 
-# [E2 T8.1 · REF-A consultas_es.py linhas 23 a 67] Funções novas deste arquivo: `termo_so_digitos`, `candidatos_id` e `pares_gtin`.
-# `termo_so_digitos` = entrada ESTRITAMENTE numérica ("21.667.453/0001-46" NÃO é id). ARMADILHA: o REF-A usa `str.isdigit()`, que também aceita
-# dígitos Unicode ("²", "٣"). Use `re.fullmatch(r"[0-9]+", termo.strip())`. Sem isto, um "²" viraria consulta de id e voltaria vazio sem erro.
-# `candidatos_id(es, coluna_cfg, termo, data_inicial, data_final)`: `search(size=1)` com `should` de `term` nos campos de `campos_es` (embrulhados em `nested` se `itens.*`),
-# respeitando o filtro de datas; extrai o nome do 1º documento achado; devolve `[{"valor": id, "nome": nome}]` ou `[]`.
 def termo_parece_codigo(termo: str) -> bool:
     """Predominantemente numérico (tolera separadores como . - /)."""
     flags = [c.isdigit() for c in termo]
@@ -23,6 +18,51 @@ def termo_parece_codigo(termo: str) -> bool:
         return False
     n = sum(flags)
     return n * 3 > (len(flags) - n)
+
+
+def termo_so_digitos(termo: str) -> bool:
+    """Entrada estritamente numérica (sem máscara): habilita a busca por id."""
+    return termo.strip().isdigit()
+
+
+def candidatos_id(es, coluna_cfg: dict, termo: str, data_inicial=None, data_final=None) -> list[dict]:
+    """[{'valor': id, 'nome': nome}] se algum documento (no período) usa esse id."""
+    valor = termo.strip()
+    deve = [_embrulhar(c, {"term": {c: valor}}) for c in coluna_cfg["campos_es"]]
+    query = {"bool": {"should": deve, "minimum_should_match": 1, "filter": filtro_data(data_inicial, data_final)}}
+    resp = es.search(index=config.ES_INDEX, query=query, size=1)
+    hits = resp["hits"]["hits"]
+    if not hits:
+        return []
+    fonte = hits[0]["_source"]
+    nome = None
+    for campo, nome_campo in zip(coluna_cfg["campos_es"], coluna_cfg["campos_nome"]):
+        raiz = campo.split(".")[0]
+        bloco = fonte.get(raiz)
+        for item in (bloco if isinstance(bloco, list) else [bloco]):
+            if item and str(item.get(campo.split(".")[1])) == valor:
+                nome = item.get(nome_campo.split(".")[1])
+        if nome is not None:
+            break
+    return [{"valor": valor, "nome": nome or ""}]
+
+
+def pares_gtin(es, gtins: list[str], data_inicial=None, data_final=None) -> list[dict]:
+    """Pares distintos (gtin, nome do produto) para os GTINs dados."""
+    if not gtins:
+        return []
+    digitos = list(dict.fromkeys(so_digitos(g) for g in gtins))
+    aggs = {"n": {"nested": {"path": "itens"}, "aggs": {"f": {
+        "filter": {"terms": {"itens.gtin.digitos": digitos}},
+        "aggs": {"g": {"terms": {"field": "itens.gtin", "size": 1000},
+                       "aggs": {"p": {"terms": {"field": "itens.nome_produto.keyword", "size": 100}}}}}}}}}
+    query = {"bool": {"filter": filtro_data(data_inicial, data_final)}}
+    resp = es.search(index=config.ES_INDEX, query=query, aggs=aggs, size=0)
+    saida = []
+    for g in resp["aggregations"]["n"]["f"]["g"]["buckets"]:
+        for p in g["p"]["buckets"]:
+            saida.append({"valor": str(g["key"]), "nome": str(p["key"])})
+    return saida
 
 
 def _caminho_nested(campo: str) -> str | None:
@@ -113,10 +153,6 @@ def _termo_exato(campo: str, tipo: str, valor: str) -> dict | None:
     return {"term": {f"{campo}.keyword": {"value": valor}}}
 
 
-# [E2 T8.1 CA13] Dois casos novos dentro do laço de `selecionados`: (1) coluna de tipo "id": `term` exato em cada campo de `campos_es`, sem passar por `_termo_exato`;
-# (2) coluna `gtin` com `sel["nome"]` presente: o par escolhido "GTIN : nome" vira UMA query `nested` em `itens` com `must` de
-# `term itens.gtin.digitos` + `term itens.nome_produto.keyword` (dentro do MESMO item; duas queries separadas casariam GTIN de um item com nome de outro).
-# Sem `nome` (cliente antigo), cai no comportamento atual (só GTIN). Limitação: `.keyword` ignora textos acima de 256 caracteres; nome muito longo não casa o par.
 def documentos_selecionados(es, selecionados: list[dict], data_inicial=None, data_final=None) -> list[dict]:
     """Todos os documentos que contêm QUALQUER um dos (coluna, valor) escolhidos (OU),
     respeitando o filtro de data. Ordenados por data e id_nota."""
@@ -124,6 +160,15 @@ def documentos_selecionados(es, selecionados: list[dict], data_inicial=None, dat
     should = []
     for sel in selecionados:
         c = por_coluna[sel["coluna"]]
+        if c["tipo"] == "id":
+            for campo in c["campos_es"]:
+                should.append(_embrulhar(campo, {"term": {campo: sel["valor"]}}))
+            continue
+        if c["coluna"] == "gtin" and sel.get("nome"):       # o par "GTIN : nome" escolhido
+            should.append({"nested": {"path": "itens", "query": {"bool": {"must": [
+                {"term": {"itens.gtin.digitos": so_digitos(sel["valor"])}},
+                {"term": {"itens.nome_produto.keyword": sel["nome"]}}]}}}})
+            continue
         for campo in c["campos_es"]:
             exato = _termo_exato(campo, c["tipo"], sel["valor"])
             if exato:

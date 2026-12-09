@@ -1,18 +1,15 @@
 """
-Servidor HTTP único (FastAPI). Duas páginas independentes, URLs distintas:
-  /crud   -> integrante 5 (src/aplicacao/api_rest.py)
-  /busca  -> integrante 8 (src/aplicacao/busca_auditoria.py)
-Dono: Integrante 2 (só junta os routers).
+Servidor HTTP único (FastAPI). Páginas: /crud, /busca e /integracao.
+Ao subir, inicia também o publicador e o consumidor (integração contínua).
 
-Rodar (na raiz do projeto):  python -m src.aplicacao.servidor
-Rede local: http://<ip-da-máquina>:8000/busca
+Rodar (na raiz do projeto):  python -m src.aplicacao.servidor [--forcar]
+  --forcar  apaga tudo no Elasticsearch e sincroniza, do zero, com o BD relacional
+            (recusado se a integração estiver desativada).
 """
-# [E2 T2.1 T2.2 · MAPA DESTE ARQUIVO] REF-A: src/aplicacao/servidor.py (76 linhas contra 38). Mudanças:
-#   * `lifespan` (asynccontextmanager) que chama `controle.preparar_banco()` e inicia `publicador.executar()` e `consumidor.executar()` como tarefas (cancela no fim);
-#   * `app.include_router` do router de integração (arquivo NOVO `src/aplicacao/api_integracao.py` + pasta NOVA `src/aplicacao/integracao_web/`; copie do REF-A);
-#   * link "/integracao" na página inicial;
-#   * `--forcar` com `argparse` (função `pedir_forcar`: recusa com SystemExit se a integração está desativada, SEM apagar nada; senão grava `forcar_carga=1`);
-#   * `uvicorn.run(app, ...)` SEM reload (ver abaixo).
+import argparse
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
@@ -21,34 +18,59 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from src import config
+from src.aplicacao.api_integracao import router as router_integracao
 from src.aplicacao.api_rest import router as router_crud
 from src.aplicacao.busca_auditoria import router as router_busca
-from src.integracao import controle
+from src.integracao import consumidor, controle, publicador
 
 BASE = Path(__file__).parent
-app = FastAPI(title="Auditoria de Notas Fiscais")
+log = logging.getLogger("servidor")
+
+
+@asynccontextmanager
+async def ciclo_de_vida(_app):
+    controle.preparar_banco()
+    tarefas = [asyncio.create_task(publicador.executar()), asyncio.create_task(consumidor.executar())]
+    try:
+        yield
+    finally:
+        for tarefa in tarefas:
+            tarefa.cancel()
+        await asyncio.gather(*tarefas, return_exceptions=True)
+
+
+app = FastAPI(title="Auditoria de Notas Fiscais", lifespan=ciclo_de_vida)
 
 app.mount("/busca/static", StaticFiles(directory=BASE / "busca" / "static"), name="busca_static")
 app.mount("/crud/static", StaticFiles(directory=BASE / "crud_web" / "static"), name="crud_static")
 app.include_router(router_crud)
 app.include_router(router_busca)
+app.include_router(router_integracao)
 
 
 @app.get("/", response_class=HTMLResponse)
 def inicio():
     return ('<meta charset="utf-8"><h1>Auditoria de Notas Fiscais</h1>'
             '<ul><li><a href="/crud">CRUD (Elasticsearch)</a></li>'
-            '<li><a href="/busca">Busca (quem, quanto, quando)</a></li></ul>')
+            '<li><a href="/busca">Busca (quem, quanto, quando)</a></li>'
+            '<li><a href="/integracao">Integração contínua</a></li></ul>')
+
+
+def pedir_forcar() -> None:
+    """Marca a carga forçada. O publicador a executa quando a integração estiver no ar."""
+    controle.preparar_banco()
+    if not controle.ativada():
+        raise SystemExit("--forcar recusado: a integração está desativada. Ative-a em /integracao "
+                         "e tente de novo. Nada foi apagado.")
+    controle.gravar("forcar_carga", 1)
 
 
 if __name__ == "__main__":
-    # [T1.1 T1.2] Primeira execução: cria a cópia local do banco, instala o outbox, liga o WAL e cria as tabelas de
-    # controle (`controle.preparar_banco`, idempotente). [E2 T2.1] Quando o `lifespan` existir, é nele que isto passa a rodar.
-    try:
-        controle.preparar_banco()
-    except FileNotFoundError as erro:
-        raise SystemExit(str(erro)) from None
-    # [E2 T2.1 CA11] ARMADILHA: com `reload=True` o uvicorn sobe um processo-filho e reinicia a cada salvamento de arquivo. Resultado: publicador e consumidor
-    # duplicados e `--forcar` executado mais de uma vez (apagaria o índice de novo a cada reload). Passe o objeto `app` (não a string) e REMOVA o reload, como o REF-A.
-    # `--forcar` só grava o PEDIDO no banco (`forcar_carga=1`); quem o executa, uma vez, é o publicador, quando a integração está no ar.
-    uvicorn.run("src.aplicacao.servidor:app", host=config.SERVIDOR_HOST, port=config.SERVIDOR_PORTA, reload=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(message)s")
+    analisador = argparse.ArgumentParser(description="Servidor + integração contínua")
+    analisador.add_argument("--forcar", action="store_true",
+                            help="apaga tudo no Elasticsearch e sincroniza do zero com o BD relacional")
+    if analisador.parse_args().forcar:
+        pedir_forcar()
+    # sem reload: o servidor inicia processos próprios de integração e --forcar roda uma vez só
+    uvicorn.run(app, host=config.SERVIDOR_HOST, port=config.SERVIDOR_PORTA)

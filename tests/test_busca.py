@@ -18,14 +18,14 @@ from src.aplicacao.servidor import app
 # ===========================================================================
 # config_busca
 # ===========================================================================
-# [E2 T8.1 T6.2 CA13] Testes novos (REF-A cobre parte): termo só com dígitos consulta as colunas de id; termo com máscara NÃO; entrada "²" não é id; GTIN devolve um candidato por PAR (gtin, nome);
-# a seleção de um par monta a query `nested` com os dois `term`; seleção sem `nome` mantém o comportamento antigo.
 def test_colunas_de_busca_estao_bem_formadas():
-    assert {c["coluna"] for c in cfg.COLUNAS_BUSCA} == {"nome", "documento", "nome_produto", "gtin"}
+    assert {c["coluna"] for c in cfg.COLUNAS_BUSCA} == {
+        "nome", "documento", "nome_produto", "gtin", "id_participante", "id_produto"}
     for c in cfg.COLUNAS_BUSCA:
-        assert set(c) == {"coluna", "rotulo", "tipo", "campos_es"}
-        assert c["tipo"] in ("texto", "codigo")
+        assert {"coluna", "rotulo", "tipo", "campos_es"} <= set(c)
+        assert c["tipo"] in ("texto", "codigo", "id")
         assert c["campos_es"]
+        assert ("campos_nome" in c) == (c["tipo"] == "id")
 
 
 def test_colunas_de_participante_cobrem_vendedor_e_comprador():
@@ -321,6 +321,8 @@ def test_candidatos_so_busca_codigo_quando_o_termo_parece_numerico(monkeypatch):
     colunas = []
     monkeypatch.setattr(consultas_es, "valores_candidatos",
                         lambda es, c, *a: colunas.append(c["coluna"]) or [])
+    monkeypatch.setattr(consultas_es, "candidatos_id", lambda *a: [])
+    monkeypatch.setattr(consultas_es, "pares_gtin", lambda *a: [])
     servico.candidatos("Maria", es=object())
     assert colunas == ["nome", "nome_produto"]
     colunas.clear()
@@ -328,7 +330,41 @@ def test_candidatos_so_busca_codigo_quando_o_termo_parece_numerico(monkeypatch):
     assert colunas == ["nome", "documento", "nome_produto", "gtin"]
 
 
+def test_candidatos_numericos_buscam_ids_e_mostram_id_e_nome(monkeypatch):
+    monkeypatch.setattr(consultas_es, "valores_candidatos", lambda *a: [])
+    monkeypatch.setattr(consultas_es, "pares_gtin", lambda *a: [])
+    monkeypatch.setattr(consultas_es, "candidatos_id",
+                        lambda es, c, termo, i, f: [{"valor": termo, "nome": "Ana"}])
+    saida = servico.candidatos("42", es=object())
+    assert {(s["coluna"], s["exibicao"]) for s in saida} == {
+        ("id_participante", "42 : Ana"), ("id_produto", "42 : Ana")}
+    assert servico.candidatos("21.667.453/0001-46", es=object()) == []      # máscara: não é id
+
+
+def test_candidatos_de_gtin_viram_uma_linha_por_par_gtin_nome(monkeypatch):
+    monkeypatch.setattr(consultas_es, "valores_candidatos",
+                        lambda es, c, *a: ["5026492438935"] if c["coluna"] == "gtin" else [])
+    monkeypatch.setattr(consultas_es, "candidatos_id", lambda *a: [])
+    monkeypatch.setattr(consultas_es, "pares_gtin", lambda *a: [
+        {"valor": "5026492438935", "nome": "Dipirona A"}, {"valor": "5026492438935", "nome": "Dipirona B"}])
+    saida = [s for s in servico.candidatos("5026492438935", es=object()) if s["coluna"] == "gtin"]
+    assert [s["exibicao"] for s in saida] == ["5026492438935 : Dipirona A", "5026492438935 : Dipirona B"]
+
+
+def test_documentos_por_id_e_por_par_gtin_nome(monkeypatch):
+    capturado = {}
+    monkeypatch.setattr(consultas_es.helpers, "scan", lambda es, index, query: capturado.update(q=query) or iter([]))
+    consultas_es.documentos_selecionados(None, [
+        {"coluna": "id_participante", "valor": "7"},
+        {"coluna": "gtin", "valor": "5026492438935", "nome": "Dipirona A"}])
+    should = capturado["q"]["query"]["bool"]["should"]
+    assert {"term": {"vendedor.id_participante": "7"}} in should
+    par = [c for c in should if "nested" in c and "must" in c["nested"]["query"]["bool"]]
+    assert len(par) == 1
+
+
 def test_candidatos_de_codigo_em_formatos_diferentes_viram_um_so(monkeypatch):
+    monkeypatch.setattr(consultas_es, "candidatos_id", lambda *a: [])
     monkeypatch.setattr(consultas_es, "valores_candidatos",
                         lambda es, c, *a: ["CNPJ: 21.667.453/0001-46", "21667453000146"]
                         if c["coluna"] == "documento" else [])

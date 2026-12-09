@@ -20,8 +20,6 @@ services:
     
   # RabbitMQ para fila de mensagens na integração dos bancos
 
-  # [E2 T2.1] Nada a mudar na imagem. Lembrete: usuário/senha `admin`/`admin123` e a URL em `src/config.py` (RABBITMQ_URL) precisam continuar coincidindo. Os volumes `es_data` e `rabbitmq_data` guardam estado entre execuções:
-  # um índice antigo sobrevive, e a regra do `banco_id` (ver publicador.py) o recria quando o banco local é outro. Para recomeçar do zero: `docker compose down -v` apaga os dois volumes.
   rabbitmq:
     image: rabbitmq:3-management
     container_name: rabbitmq
