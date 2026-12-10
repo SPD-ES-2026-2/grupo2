@@ -47,7 +47,7 @@ def test_crud_de_produto_gtin_opcional_mas_nome_obrigatorio(desktop):
     desktop.salvar("produto", {"gtin": "0012345678905"}, chave)
     assert desktop.listar("produto", filtros={"busca": "0012345"}).registros[0]["nome_produto"] == "Café"
     desktop.salvar("produto", {"gtin": ""}, chave)
-    assert desktop.obter("produto", chave)["gtin"] == ""
+    assert desktop.obter("produto", chave)["gtin"] is None  # RN07: GTIN em branco limpa (NULL)
 
     desktop.excluir("produto", chave)
     assert desktop.obter("produto", chave) is None

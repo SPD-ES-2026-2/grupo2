@@ -188,3 +188,7 @@ $env:ES_JAVA_OPTS = "-Xms512m -Xmx512m"
 - **Disco** — `cluster.routing.allocation.disk.threshold_enabled=false` foi necessário porque o disco estava com 94% de uso. Acima de 85%, o Elasticsearch não aloca índices novos e as requisições expiram.
 
 [README](../README.md#divisão-por-integrante) · [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#integrante-5--backend-api-rest-json-e-camada-crud-documental)
+
+**10/12/2026 · T5.4 sem falhas**
+
+- As 2 falhas de GTIN em branco em `tests/test_api_rest.py` foram resolvidas em `orm.py` (T4.2); a suíte da API passa por completo.

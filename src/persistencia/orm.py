@@ -247,10 +247,17 @@ def delete_participante(id_participante: int) -> bool:
         return _excluir(sessao, Participante, id_participante)
 
 
+def _gtin_ou_none(gtin):
+    """RN07: GTIN é opcional. Vazio ou só com espaços significa "não informado" e vira NULL."""
+    if gtin is None or not str(gtin).strip():
+        return None
+    return gtin
+
+
 def _novo_produto(sessao, nome_produto, gtin, unidade, campo: tuple = ()) -> int:
     _exigir_texto(nome_produto, "Nome do produto", (*campo, "nome_produto"))
     _exigir_texto(unidade, "Unidade", (*campo, "unidade"))
-    produto = Produto(nome_produto=nome_produto, gtin=gtin, unidade=unidade)
+    produto = Produto(nome_produto=nome_produto, gtin=_gtin_ou_none(gtin), unidade=unidade)
     sessao.add(produto)
     sessao.flush()
     return produto.id_produto
@@ -308,14 +315,17 @@ def read_produtos(limit: int = 100, offset: int = 0, busca: str | None = None,
 
 def update_produto(id_produto: int, nome_produto: str | None = None, gtin: str | None = None,
                    unidade: str | None = None) -> bool:
-    """None = não alterar (não dá para limpar gtin por aqui; "" apaga o gtin)."""
+    """None = não alterar. gtin vazio ou só com espaços limpa o GTIN (grava NULL)."""
     if nome_produto is not None:
         _exigir_texto(nome_produto, "Nome do produto", ("nome_produto",))
     if unidade is not None:
         _exigir_texto(unidade, "Unidade", ("unidade",))
     with _sessao() as sessao:
-        return _atualizar(sessao, Produto, id_produto,
-                          {"nome_produto": nome_produto, "gtin": gtin, "unidade": unidade})
+        achou = _atualizar(sessao, Produto, id_produto,
+                           {"nome_produto": nome_produto, "unidade": unidade})
+        if achou and gtin is not None:
+            sessao.get(Produto, id_produto).gtin = _gtin_ou_none(gtin)
+        return achou
 
 
 def delete_produto(id_produto: int) -> bool:

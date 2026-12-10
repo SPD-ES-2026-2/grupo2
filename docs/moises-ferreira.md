@@ -55,4 +55,8 @@ A entrega do integrante 7 está **pronta**: normalização, sincronização nos 
 **08/12/2026 · Ajustes de T7.1 e T7.11**
 
 - O commit `54d0278` removeu o módulo legado de normalização. Na carga em massa, a conferência de leitura e contagem passou a ocorrer antes de marcar o outbox como aplicado. Quando a leitura ou a contagem fica incompleta, o marcador de carga permanece ativo e o próximo ciclo pode retomá-la. [Carga em massa](../src/integracao/carga_massa.py)
-- A suíte cobre uma contagem menor que a esperada, a preservação dos eventos pendentes e a conclusão após a retomada. A validação com Elasticsearch e RabbitMQ reais segue pendente em T6.3. [Testes da integração](../tests/test_integracao.py)
+- A suíte cobre uma contagem menor que a esperada, a preservação dos eventos pendentes e a conclusão após a retomada. A validação com Elasticsearch e RabbitMQ reais foi concluída na T6.3. [Testes da integração](../tests/test_integracao.py)
+
+**10/12/2026 · Fechamento da T7.11**
+
+- Contagem de documentos acima da esperada na carga em massa é aceita, com aviso no log; só a contagem menor falha. Índice existente porém vazio, havendo notas no SQLite, dispara a carga em massa (RN21).

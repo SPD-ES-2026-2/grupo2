@@ -759,3 +759,20 @@ def test_orm_filtros_de_id_em_participantes_produtos_e_itens(banco, vendedor, co
     n = orm.create_nota_fiscal("2024-02-10", vendedor, comprador, [item(produto)])
     assert len(orm.read_itens_nota(id_produto=produto)) == 1
     assert orm.read_itens_nota(n, id_produto=99999) == []
+
+
+@pytest.mark.parametrize("gtin", [None, "", "   "])
+def test_gtin_em_branco_vira_null(banco, gtin):
+    """RN07 / T4.2: GTIN vazio ou só com espaços é gravado como NULL ao criar o produto."""
+    id_p = orm.create_produto("Sem código", gtin, "UN")
+    assert orm.read_produto(id_p)["gtin"] is None
+
+
+def test_update_produto_gtin_em_branco_limpa(banco):
+    """T4.2: gtin vazio ou só com espaços limpa o GTIN (NULL); None não altera."""
+    id_p = orm.create_produto("Café", "789", "UN")
+    assert orm.update_produto(id_p, unidade="KG") is True
+    assert orm.read_produto(id_p)["gtin"] == "789"
+    assert orm.update_produto(id_p, gtin="  ") is True
+    assert orm.read_produto(id_p)["gtin"] is None
+    assert orm.update_produto(999999, gtin="") is False

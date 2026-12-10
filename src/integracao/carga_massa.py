@@ -210,6 +210,11 @@ def executar(db_path=None, es=None, *, lote: int | None = None, threads: int | N
         raise RuntimeError(
             f"Contagem incompleta da carga em massa: Elasticsearch={no_elastic}, mínimo esperado={esperado}."
         )
+    if no_elastic > esperado:
+        # T7.11: só a contagem MENOR falha. Acima do esperado é aceito: durante a carga o consumidor pode ter
+        # gravado eventos posteriores a V0 (notas novas), e a reconciliação da próxima subida corrige o resto.
+        log.warning("Contagem acima do esperado (T7.11): Elasticsearch=%s, esperado=%s; carga aceita.",
+                    no_elastic, esperado)
     fechar_outbox(db_path, v0, resumo["rejeitados"])
     controle.gravar("carga_em_andamento", 0, db_path)
     resumo.update(versao=v0, total=total, no_elastic=no_elastic, segundos=round(time.monotonic() - inicio, 1))

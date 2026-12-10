@@ -39,6 +39,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 
 * **Responsável** — Mateus Almeida.
 * **Estado** — **Pronto**. Mateus Almeida (que também é o responsável pelos integrantes 6 e 8) entregou a infraestrutura, os scripts de inicialização, a configuração compartilhada, o servidor HTTP e a documentação do mapping em `8e46051`. Moisés Ferreira implementou a carga inicial no integrador em `54a0522`. Em 05/12/2026, `python -m src.integracao.integrador` indexou as 33.699 notas restauradas em um Elasticsearch 8.13.4 e a consulta em `/busca` encontrou a nota testada.
+* **Entrega 2 (T2.1 a T2.3, T6.3)** — **Pronto**. T2.1: o servidor roda **sem recarga automática** (`uvicorn.run(app, ...)` sem `reload`), então o `--forcar` (que só marca `forcar_carga` e é recusado com a integração desativada) executa uma única vez. T2.2: página `/integracao`. T2.3: README e este guia atualizados. T6.3: CA01 a CA22 validados com Elasticsearch e RabbitMQ reais.
 * **Arquivos:** `infra/`, `src/config.py`, `src/aplicacao/servidor.py` e `src/integracao/integrador.py` (carga inicial SQLite → Elasticsearch)
 * **Responsabilidades:**
   1. **Subir o Elasticsearch:** Configurar e executar o `infra/docker-compose.yml` para disponibilizar o Elasticsearch na rede local (`http://localhost:9200`).
@@ -73,6 +74,7 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 * **Responsável** — Amanda Soares.
 * **Estado** — **Pronto**. `src/persistencia/orm.py` executa todo o CRUD pelo ORM SQLAlchemy (`SessionLocal` e as classes de `models.py`) e `src/persistencia/odm.py` executa o CRUD documental pelo ODM (`NotaFiscalDoc.save/get/update/delete`, `Search` e `Q`). Os nomes, parâmetros e retornos das funções, o `orm.DB_PATH` e o `ErroIntegridade` foram preservados. Verificação: os dois módulos compilam e os consumidores (`modelo_base.py`, integrador e busca) usam apenas funções que continuam existentes. A suíte (`pytest`) e a execução do `odm.py` com um Elasticsearch ativo ficam por validar.
 * **Entrega 2 (T4.1 a T4.4) — **Pronto**.** `orm.py`: totais do item e da nota calculados com `Decimal` (RN08), sem `valor_total` nos parâmetros e com `None` recusado (`ErroRegra`); `create_nota_fiscal` e `update_nota_fiscal` gravam a nota completa em **uma transação**, com ids existentes ou cadastros novos, e `ErroRegra` (subclasse de `ErroIntegridade`, com `campo`) para as regras RN01 a RN07; `parecidos_participante` e `parecidos_produto`; exclusão de participante, produto e último item com mensagem clara (RN03, RN04); `ordem` e filtros por id em `read_participantes`, `read_produtos`, `read_notas_fiscais` e `read_itens_nota` (RN27, RN28). `odm.py`: sem `origem` e `tipo_pessoa` (mapping, `_preparar`, filtros), `id_nota` obrigatório e o texto só com dígitos também procura o `id_nota`. Verificação: 48 verificações provisórias do ORM e do ODM passaram, e o cálculo de `calcular_total_item` coincidiu com `database/scripts/conferir_base.py` nos 101.308 itens da base. **Pendências:** `python -m pytest` está com 55 falhas e 19 erros nos testes que usam os contratos antigos (adaptação dos integrantes 3, 5, 6 e 7);
+* **Ajuste da T4.2** — GTIN vazio ou só com espaços é gravado como `NULL` na criação e na alteração do produto (`gtin=""` limpa o GTIN), conforme a RN07.
 * **Dependência:** Atua após os Integrantes 3 e 5 implementarem as operações CRUD iniciais com SQL e queries em *hardcode*.
 * **Responsabilidades:**
   1. **Refatoração Relacional (`src/persistencia/orm.py`):** Substituir todos os comandos SQL puros (`sqlite3`) pelas operações equivalentes usando o **ORM SQLAlchemy** (`SessionLocal` e as classes `Participante`, `Produto`, `NotaFiscal`, `ItemNota` já mapeadas em `src/persistencia/models.py`).
@@ -116,10 +118,11 @@ Para que ninguém fique bloqueado, o desenvolvimento ocorre em **3 ondas**:
 ### Integrante 7 — Middleware Integrador e Integração Contínua
 
 * **Responsável** — Moisés Ferreira.
-* **Estado** — **Pronto** no escopo T7. A implementação da entrega 2 foi portada da versão finalizada para `5f06b13`. Evidências em `src/integracao/` e `tests/test_integracao.py`. Validação com Elasticsearch e RabbitMQ reais pendente.
+* **Estado** — **Pronto** no escopo T7. A implementação da entrega 2 foi portada da versão finalizada para `5f06b13`. Evidências em `src/integracao/` e `tests/test_integracao.py`. Validação com Elasticsearch e RabbitMQ reais concluída (T6.3).
 * **T7.1 e T7.2** — Documentos no formato do SQLite, módulo legado de normalização removido, outbox instalado automaticamente e versões crescentes baseadas no id do evento.
 * **T7.3 a T7.7** — Estados persistidos, sinais de vida, reativação com reconciliação, recarga forçada, reenvio de falhas e acompanhamento por nota.
 * **T7.8 a T7.11** — Testes de integração, leitura em lotes e carga paralela com a versão do snapshot. A conferência de leitura e contagem antecede o fechamento do outbox. Uma carga incompleta conserva o marcador para retomada.
+* **Fechamento da T7.11** — Só contagem **menor** que a esperada faz a carga falhar; contagem **maior** é aceita, com aviso no log (o consumidor pode gravar eventos posteriores a `V0`). Índice existente porém vazio, havendo notas no SQLite, dispara a carga em massa como o índice inexistente (RN21).
 * **Dependências da equipe** — A execução pelo servidor e a página `/integracao` são de T2.1 e T2.2. O aviso de sincronização na tela é de T5.3. A validação de ponta a ponta com serviços reais é de T6.3.
 * **Relatório** — [docs/moises-ferreira.md](docs/moises-ferreira.md).
 

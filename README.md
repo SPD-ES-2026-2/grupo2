@@ -230,9 +230,17 @@ guia_de_responsabilidades_da_equipe.md
 AGENTS.md                    protocolo de conferência das entregas
 ```
 
-## Divisão por integrante e contribuições
+## Estado da Entrega 2
 
-Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_da_equipe.md#2-detalhamento-por-integrante) e o relatório em [`docs/`](docs/) sempre que o responsável ou o estado de uma entrega mudar. O [AGENTS.md](AGENTS.md) descreve o protocolo de conferência.
+Entrega 2 concluída e validada com Elasticsearch e RabbitMQ reais.
+
+- O servidor roda sem recarga automática; o `--forcar` executa uma única vez.
+- GTIN vazio ou só com espaços é gravado como `NULL`.
+- Carga em massa: contagem menor que a esperada falha; maior é aceita, com aviso no log.
+- Outras modificações de qualidade aplicadas.
+- Decisões da equipe: itens de nota sem ordenação própria; a carga em massa não valida cada documento com `odm.validar_nota`; `--forcar` não tem opção de recarregar sem apagar o índice; a carga em massa grava direto no Elasticsearch (aprovado pela equipe e pelo avaliador).
+
+## Divisão por integrante e contribuições
 
 ### Resumo
 

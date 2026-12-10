@@ -1066,9 +1066,8 @@ def test_textos_gravados_como_digitados(cliente, banco, es):
 
 @pytest.mark.parametrize("gtin", [None, "", "   "])
 def test_gtin_opcional(cliente, banco, gtin):
-    """RN07: GTIN é opcional. Vazio ou só com espaços significa "não informado" e é gravado como NULL.
-    PENDÊNCIA EXTERNA (orm.py, integrante 4): na entrega 2, `_novo_produto` deixou de converter o GTIN em branco
-    para NULL e grava "" ou "   " como veio. Os casos "" e "   " falham até isso ser alinhado."""
+    """RN07: GTIN é opcional. Vazio ou só com espaços significa "não informado" e é gravado como NULL
+    (conversão feita por `orm._gtin_ou_none`)."""
     produto = {"nome_produto": "Sem código", "unidade": "UN"}
     if gtin is not None:
         produto["gtin"] = gtin

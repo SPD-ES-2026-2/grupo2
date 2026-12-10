@@ -32,3 +32,11 @@ Não há pendências. Todas as entregas foram testadas com o Elasticsearch, o Ra
 - Para conferir que os testes detectam defeitos, três quebras foram introduzidas de propósito e depois desfeitas: desligar `PRAGMA foreign_keys` (8 falhas), fazer o `update` sobrescrever com `None` (6 falhas) e remover a validação de `itens` no `odm.py` (3 falhas).
 
 [README](../README.md#divisão-por-integrante-e-contribuições) · [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#2-detalhamento-por-integrante)
+
+## Entrega 2 — T2.1, T2.3 e T6.3
+
+**10/12/2026 · Fechamento de T2.1, T2.3 e T6.3**
+
+- T2.1: o servidor roda sem recarga automática (`uvicorn.run(app, ...)` sem `reload`); o `--forcar` executa uma única vez.
+- T2.3: README e guia atualizados com o estado da Entrega 2.
+- T6.3: CA01 a CA22 validados com o projeto rodando com Elasticsearch e RabbitMQ reais. Não há pendências.
