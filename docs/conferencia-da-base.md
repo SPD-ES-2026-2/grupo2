@@ -49,4 +49,4 @@ Por isso a conferência olha os **dados**, e não apenas o esquema.
 - **Vendedor e comprador iguais.** Nenhuma nota da base usa o mesmo participante nos dois papéis. A RN01 permite isso, então a base de demonstração não exercita esse caso.
 - **O arredondamento "meio para cima" não é exercitado pelos dados.** Nenhum item tem produto que caia exatamente no meio (terceira casa igual a 5) e nenhum valor unitário tem mais de 2 casas. Por isso o CA06 (3 × 10,555 = 31,67) é coberto por teste próprio: `test_total_do_item_arredonda_meio_para_cima`.
 - **Texto e ponto decimal.** `quantidade` e `valor_unitario` são texto no SQLite e todos usam ponto (`2419.32`). Valor com vírgula seria relatado como não numérico.
-- **Dependência da T4.1.** A função de referência é `conferir_base.calcular_total_item`. Quando o `orm.py` ganhar o cálculo da RN08, o ideal é reaproveitá-la ou testar que as duas dão o mesmo resultado, para a regra não ter duas definições.
+- **Equivalência com T4.1.** O cálculo de `orm.py` e a função de referência `conferir_base.calcular_total_item` deram o mesmo resultado para os 101.308 itens da base. [Relatório de Amanda Soares](amanda-soares.md)

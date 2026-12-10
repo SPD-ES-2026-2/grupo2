@@ -37,7 +37,7 @@ Mateus Silva (Integrante 5) integrou a branch `feat/integrante-5-crud-web` à `m
 - O único conflito foi na tabela do `README.md`. A resolução manteve a linha de Amanda Soares (Integrante 4) e a de Mateus Silva (Integrante 5).
 - Uma auditoria estática após o merge não encontrou marcadores de conflito. O merge acrescenta à `main` exatamente as alterações da branch de Mateus Silva (Integrante 5) e não descarta nada que veio da `main`. A API REST, a interface Web, os testes e este relatório estão idênticos aos de `dcc6b36`.
 - As funções do novo `odm.py` usadas pela API mantêm os mesmos nomes e parâmetros. As rotas `/crud` e `/busca` e os diretórios estáticos `/crud/static` e `/busca/static` não colidem no servidor. Os dados enviados pelo `crud.js` correspondem aos modelos Pydantic da API.
-- **Estado dos ramos** — na cópia local, o merge está em `fix/integrante-5-merge-main` e em `origin/fix/integrante-5-merge-main`. A `main` local e a última `origin/main` obtida (`df0a212`) ainda não o contêm. A auditoria não consultou o GitHub, então não confirmou se um pull request levou o merge à `main` remota.
+- **Estado dos ramos na auditoria inicial** — a revisão examinou o merge de `fix/integrante-5-merge-main` naquela data. A integração da Entrega 2 chegou à `main` em `483e18c`.
 
 ## Parte 1 — Validação
 
@@ -50,9 +50,9 @@ Mateus Silva (Integrante 5) integrou a branch `feat/integrante-5-crud-web` à `m
 
 **Depois da integração.** A auditoria de `7b731a5` foi somente estática. Nenhum teste foi executado sobre o código integrado.
 
-## Parte 1 — Pendências
+## Parte 1 — Pontos levantados na auditoria inicial
 
-As pendências abaixo não são funcionalidades faltantes do CRUD Web. São validações e ajustes de integração entre componentes.
+Naquele momento, a auditoria registrou os pontos abaixo para a integração entre componentes. O status de fechamento está na Parte 2.
 
 **Validação da implementação de Mateus Silva (Integrante 5)**
 
@@ -67,7 +67,7 @@ As pendências abaixo não são funcionalidades faltantes do CRUD Web. São vali
 
 ## Parte 1 — Situação da entrega
 
-A implementação individual de Mateus Silva (Integrante 5) está **concluída**. Todas as funcionalidades previstas para a API REST e o CRUD Web estão implementadas, e a interface modernizada foi preservada no merge. Os testes anteriores à integração passaram, e a auditoria estática não encontrou perda de código nem conflito de merge pendente. A validação funcional após a integração ainda está pendente.
+A implementação da Parte 1 ficou **concluída**, com a interface modernizada preservada no merge. A auditoria daquele commit foi estática. A Parte 2 consolidou a integração com a `main` e a validação funcional.
 
 ## Parte 2
 
@@ -136,10 +136,10 @@ Os testes verificam:
 
 **Depois da integração** (na resolução do merge com a `main`, em ambiente isolado, com SQLite temporário e Elasticsearch simulado):
 
-- `tests/test_api_rest.py`: 135 de 137 aprovados. As 2 falhas são do GTIN em branco, descrito nas pendências.
+- `tests/test_api_rest.py`: 135 de 137 aprovados. As duas falhas eram de GTIN em branco e foram corrigidas em `21d88c7`.
 - Suíte completa do projeto: 452 aprovados, 2 falhas (as mesmas do GTIN) e 1 ignorado. O ignorado é um teste de outra parte do projeto que precisa do banco real em `database/`.
 
-**Validação com os serviços reais.** Ainda não foi feita. Os testes acima não usaram o Elasticsearch, o RabbitMQ nem o Docker de verdade.
+**Ambiente desses testes.** Os resultados acima correspondem à suíte com SQLite temporário e Elasticsearch simulado. A rodada com serviços ativos foi registrada em T6.3.
 
 ### Integração com o trabalho da equipe
 
@@ -153,18 +153,11 @@ Com a nova versão do ORM, ajustei alguns testes:
 - **Eventos do outbox.** O cadastro gera um evento a mais. Em vez de conferir a sequência exata, o teste agora verifica o que importa: só a nota gera eventos, ela é criada uma única vez e chega completa ao Elasticsearch.
 - **Rotas do servidor.** O teste agora usa o OpenAPI, porque a versão atual do FastAPI não lista as rotas da forma antiga.
 
-O commit do merge ainda será feito.
+A integração com a `main` entrou em `483e18c` em 10/12/2026.
 
-### Pendências da Parte 2
+### Fechamento da Parte 2 em 10/12/2026
 
-- **GTIN em branco.** Pelo `orm.py` atual, um GTIN vazio ou só com espaços é gravado como texto, e não como "não informado" (`NULL`). O roadmap trata o GTIN como opcional (RN07), e os dois testes desse caso foram mantidos. Isso precisa ser alinhado com o responsável pelo ORM (Integrante 4).
-- **Caminho do erro de produto novo.** Para um produto novo, o ORM indica o campo com erro sem a parte `produto` do caminho. Por isso, o caminho fica diferente do formato do resto da API. A tela marca o campo certo mesmo assim, mas vale padronizar.
-- **Serviços reais.** Falta a validação com todos os serviços reais: SQLite, RabbitMQ, Elasticsearch e as páginas no navegador.
-- **README e guia.** A tabela do README e o guia de responsabilidades ainda não foram atualizados com o estado da Parte 2.
-
-### Situação da Parte 2
-
-As tarefas T5.1, T5.2, T5.3 e T5.4 estão implementadas e foram preservadas na integração com a `main`. Falta a validação com os serviços reais, e os dois testes de GTIN dependem de um ajuste no ORM.
+T5.1 a T5.4 estão concluídas. O commit `21d88c7`, de Mateus de Almeida Souza, corrigiu o GTIN em branco na persistência e eliminou as duas falhas da suíte da API. A equipe manteve o formato atual do erro de produto novo, que a tela já associa ao campo correspondente. A validação com Elasticsearch e RabbitMQ ativos foi registrada em T6.3. [Relatório da validação](mateus-almeida.md#entrega-2) · [Fechamento da entrega](../guia_de_responsabilidades_da_equipe.md#encerramento-da-entrega-2)
 
 ## Elasticsearch temporário sem Docker
 
@@ -187,8 +180,4 @@ $env:ES_JAVA_OPTS = "-Xms512m -Xmx512m"
 - **Encerrar** — use `Ctrl+C` na janela do Elasticsearch ou finalize o processo `java.exe` dessa pasta. Apagar a pasta remove os dados do nó temporário.
 - **Disco** — `cluster.routing.allocation.disk.threshold_enabled=false` foi necessário porque o disco estava com 94% de uso. Acima de 85%, o Elasticsearch não aloca índices novos e as requisições expiram.
 
-[README](../README.md#divisão-por-integrante) · [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#integrante-5--backend-api-rest-json-e-camada-crud-documental)
-
-**10/12/2026 · T5.4 sem falhas**
-
-- As 2 falhas de GTIN em branco em `tests/test_api_rest.py` foram resolvidas em `orm.py` (T4.2); a suíte da API passa por completo.
+[README](../README.md#divisão-por-integrante-e-contribuições) · [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#integrante-5--backend-api-rest-json-e-camada-crud-documental)

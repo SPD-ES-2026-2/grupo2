@@ -1,4 +1,4 @@
-# Relatório de Mateus Almeida
+# Relatório de Mateus de Almeida Souza
 
 **Papéis no projeto** — Integrante 2, responsável pela infraestrutura Docker e pela carga inicial; integrante 6, responsável pelos testes unitários das camadas de persistência (`orm.py` e `odm.py`), das classes de domínio e do código inicial do projeto; e integrante 8, responsável pela interface de busca do auditor. O Git registra seu nome como `Mateus-de-Almeida`.
 
@@ -21,9 +21,9 @@
 - Implementou os testes da busca de auditoria (integrante 8) em `tests/test_busca.py`: `rapidfuzz`, montagem das consultas, regras do serviço (candidatos e resumo) e validação da API `/busca`. [Testes da busca](../tests/test_busca.py)
 - Modificou o [README](../README.md) e o [guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md) para se adequar ao estado atual do projeto. NOTA: O README está correto, mas ficou muito carregado de informações. Posteriormente isso deve ser modificado.
 
-## Validação e pendências
+## Validação da Entrega 1
 
-Não há pendências. Todas as entregas foram testadas com o Elasticsearch, o RabbitMQ e o Tkinter ativos, e tudo funcionou como esperado.
+As verificações da primeira entrega usaram Elasticsearch, RabbitMQ e Tkinter ativos.
 
 - **Infraestrutura, carga inicial e busca (integrantes 2 e 8):** o Docker Compose, a carga inicial no Elasticsearch (com contribuição de Moisés Ferreira no integrador), o servidor HTTP, o `/crud` e o `/busca` foram executados com o Elasticsearch ativo. [Relatório de Moisés Ferreira](moises-ferreira.md)
 - **Testes unitários (integrante 6):** `python -m pytest` foi executado com o Elasticsearch ativo, e os testes `TestOdmComElasticsearch` e `TestIntegradorComElasticsearch`, que antes eram pulados, passaram.
@@ -33,10 +33,14 @@ Não há pendências. Todas as entregas foram testadas com o Elasticsearch, o Ra
 
 [README](../README.md#divisão-por-integrante-e-contribuições) · [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#2-detalhamento-por-integrante)
 
-## Entrega 2 — T2.1, T2.3 e T6.3
+## Entrega 2
 
-**10/12/2026 · Fechamento de T2.1, T2.3 e T6.3**
+**08/12/2026 · `1628d8b` · Infraestrutura, testes e busca**
 
-- T2.1: o servidor roda sem recarga automática (`uvicorn.run(app, ...)` sem `reload`); o `--forcar` executa uma única vez.
-- T2.3: README e guia atualizados com o estado da Entrega 2.
-- T6.3: CA01 a CA22 validados com o projeto rodando com Elasticsearch e RabbitMQ reais. Não há pendências.
+- Atualizou os scripts de infraestrutura, o servidor, os testes de persistência e busca e a busca por ID e GTIN. Os papéis 2, 6 e 8 estão concluídos, incluindo o painel `/integracao`, a documentação de operação e a recuperação de documentos pelos pares selecionados.
+
+**10/12/2026 · `21d88c7` · Validação final e fechamento**
+
+- Validou CA01 a CA22 com o projeto rodando com Elasticsearch e RabbitMQ ativos (T6.3). A Entrega 2 foi encerrada, incluindo o servidor sem recarga automática e o `--forcar` processado uma vez.
+- Corrigiu o GTIN em branco no ORM e atualizou sua cobertura na API, na persistência e no desktop. Na carga em massa, adicionou o aviso para contagem acima da esperada, que permite a conclusão da carga.
+- Registrou o fechamento e as decisões acordadas no [README](../README.md#estado-da-entrega-2) e no [guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#encerramento-da-entrega-2).

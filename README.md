@@ -11,11 +11,12 @@ Sistema híbrido de persistência (**SQLite + Elasticsearch**) para auditoria e 
 5. [Testes](#testes)
 6. [Problemas comuns](#problemas-comuns)
 7. [Estrutura do repositório](#estrutura-do-repositório)
-8. [Divisão por integrante e contribuições](#divisão-por-integrante-e-contribuições)
-9. [Banco de dados SQLite](#banco-de-dados-sqlite)
-10. [Mapping do Elasticsearch](#mapping-do-elasticsearch-índice-notas_fiscais_auditoria)
-11. [Integração entre os bancos](#integração-entre-os-bancos)
-12. [Busca de auditoria (integrante 8)](#busca-de-auditoria-integrante-8)
+8. [Estado da Entrega 2](#estado-da-entrega-2)
+9. [Divisão por integrante e contribuições](#divisão-por-integrante-e-contribuições)
+10. [Banco de dados SQLite](#banco-de-dados-sqlite)
+11. [Mapping do Elasticsearch](#mapping-do-elasticsearch-índice-notas_fiscais_auditoria)
+12. [Integração entre os bancos](#integração-entre-os-bancos)
+13. [Busca de auditoria (integrante 8)](#busca-de-auditoria-integrante-8)
 
 ---
 
@@ -171,7 +172,9 @@ python -m pytest
 
 - Nenhum teste grava em `database/db_relacional` nem no índice real: o relacional usa um SQLite em `tmp_path` e o Elasticsearch é simulado. Só `test_schema_teste_espelha_o_banco_real` lê (em modo somente leitura) o `database/db_relacional` local, e é pulado enquanto ele não existir.
 - Os testes que restauram a base completa (33.699 notas) levam alguns segundos cada.
-- Na validação desta revisão: 352 testes. Sem `database/db_relacional` e com display, 351 passam e 1 é pulado (o do banco real); depois de o servidor ou o desktop criarem o banco, os 352 passam. Sem display, 2 testes de janela do Tkinter também são pulados (em Linux sem tela, use `xvfb-run python -m pytest`).
+- Crie a cópia local do banco para incluir a conferência do esquema no teste. Os testes de janela precisam de um display. Em Linux sem tela, use `xvfb-run python -m pytest`.
+- Na conferência local do commit `21d88c7`, com a cópia do SQLite restaurada, a suíte automatizada passou com 459 testes.
+- A validação de ponta a ponta com Elasticsearch e RabbitMQ ativos foi concluída em 10/12/2026. O registro está no [relatório de Mateus de Almeida Souza](docs/mateus-almeida.md#entrega-2).
 - Para validar só o desktop em um SQLite temporário: `python -m pytest tests/test_desktop_mvc.py`.
 
 ## Problemas comuns
@@ -199,7 +202,7 @@ database/
   db_relacional              cópia de trabalho criada na primeira execução (fora do Git)
   scripts/inicializar_banco.py  restaura a carga em database/db_relacional (`garantir_banco` roda a cada start)
   scripts/conferir_base.py   confere RN01, RN03 e RN08 (somente leitura)
-  scripts/popular_banco.py   gerador antigo, a partir de resultado_distintos_limpo.json (arquivo ausente)
+  scripts/popular_banco.py   gerador histórico da primeira base
 infra/
   docker-compose.yml         Elasticsearch, RabbitMQ e Kibana (opcional)
   iniciar.sh / iniciar.bat   scripts de inicialização
@@ -214,7 +217,8 @@ src/
     integrador.py            preparo do índice e reconciliação SQLite -> Elasticsearch
     outbox.py                Transactional Outbox (tabela e triggers no SQLite)
     publicador.py            coordenador + outbox -> RabbitMQ
-    consumidor.py            RabbitMQ -> Elasticsearch (único que grava documentos)
+    consumidor.py            RabbitMQ -> Elasticsearch (atualizações incrementais)
+    carga_massa.py           carga inicial e recarga forçada SQLite -> Elasticsearch
     eventos.py               contrato dos eventos (Pydantic)
     config_mensageria.py     exchange, fila, DLQ e retentativas
   aplicacao/
@@ -232,13 +236,12 @@ AGENTS.md                    protocolo de conferência das entregas
 
 ## Estado da Entrega 2
 
-Entrega 2 concluída e validada com Elasticsearch e RabbitMQ reais.
+**Entrega 2 concluída em 10/12/2026, sem tarefas em aberto.** Mateus de Almeida Souza validou CA01 a CA22 com o projeto rodando com Elasticsearch e RabbitMQ e registrou o fechamento no commit `21d88c7`.
 
-- O servidor roda sem recarga automática; o `--forcar` executa uma única vez.
-- GTIN vazio ou só com espaços é gravado como `NULL`.
-- Carga em massa: contagem menor que a esperada falha; maior é aceita, com aviso no log.
-- Outras modificações de qualidade aplicadas.
-- Decisões da equipe: itens de nota sem ordenação própria; a carga em massa não valida cada documento com `odm.validar_nota`; `--forcar` não tem opção de recarregar sem apagar o índice; a carga em massa grava direto no Elasticsearch (aprovado pela equipe e pelo avaliador).
+- O servidor roda sem recarga automática e processa o `--forcar` uma vez. O comando recria o índice antes da carga em massa.
+- O SQLite grava `NULL` quando o GTIN vem vazio ou só com espaços.
+- A carga em massa grava lotes diretamente no Elasticsearch, conforme aprovado pela equipe e pelo avaliador. Uma contagem abaixo da esperada interrompe a carga. Uma contagem acima da esperada gera um aviso e permite concluí-la.
+- As decisões de escopo, incluindo os ajustes dispensados pela equipe, estão registradas no [guia de responsabilidades](guia_de_responsabilidades_da_equipe.md#encerramento-da-entrega-2).
 
 ## Divisão por integrante e contribuições
 
@@ -247,13 +250,13 @@ Entrega 2 concluída e validada com Elasticsearch e RabbitMQ reais.
 | # | Responsável | Papel | Estado |
 | :--- | :--- | :--- | :--- |
 | 1 | Deivison Oliveira da Silva | Banco SQLite | **Pronto** |
-| 2 | Mateus Almeida | Docker, carga inicial, servidor HTTP e documentação do mapping | **Pronto** |
+| 2 | Mateus de Almeida Souza | Docker, servidor HTTP, painel de integração e documentação | **Pronto** |
 | 3 | Thiago Nascente Borges | Desktop MVC (Tkinter) sobre o CRUD relacional | **Pronto** |
 | 4 | Amanda Soares | Migração do CRUD para SQLAlchemy e `elasticsearch-dsl` | **Pronto** |
 | 5 | Mateus Silva | API REST e página `/crud` | **Pronto** |
-| 6 | Mateus Almeida | Testes unitários: classes de domínio, repositórios ORM/ODM, integrador e busca | **Pronto**|
+| 6 | Mateus de Almeida Souza | Testes de persistência e busca, validação de ponta a ponta | **Pronto** |
 | 7 | Moisés Ferreira | Integração contínua (controle de estado, outbox, mensageria, reconciliação, `/integracao`) | **Pronto** |
-| 8 | Mateus Almeida | Busca `/busca` | **Pronto** |
+| 8 | Mateus de Almeida Souza | Busca `/busca` | **Pronto** |
 | — | Marcelo Akira Inuzuka | Inicialização do repositório | Registrado |
 
 ## Banco de dados SQLite
@@ -269,7 +272,7 @@ O Git guarda a base de demonstração em `database/carga_inicial.sql.gz` (SQL co
 
 - **Restauração:** acontece sozinha ao subir o servidor ou o desktop (`garantir_banco`) e também pode ser pedida com `python -m database.scripts.inicializar_banco`. É atômica (um banco temporário é validado com `integrity_check` e `foreign_key_check` antes de ser publicado), nunca sobrescreve uma cópia existente e é segura se dois processos subirem juntos. Vale só no caminho padrão; com `DB_RELACIONAL_PATH` em outro arquivo, nada é criado.
 - **Regras conferidas:** `python -m database.scripts.conferir_base` verifica RN01 (vendedor, comprador e ao menos 1 item), RN03 (um produto por nota) e RN08 (totais calculados). A base versionada está de acordo com as três; veja [docs/conferencia-da-base.md](docs/conferencia-da-base.md).
-- **Gerador antigo:** `database/scripts/popular_banco.py` gera uma base de 15.000 notas a partir de `resultado_distintos_limpo.json` (chave `valores_distintos`), arquivo que **ainda precisa ser recuperado**. Ele não reproduz a base atual (33.699 notas) e recria as quatro tabelas no diretório em que é executado; rode-o em uma pasta separada.
+- **Gerador antigo:** `database/scripts/popular_banco.py` fica como referência histórica. A restauração das 33.699 notas da entrega usa `database/carga_inicial.sql.gz`.
 
 ## Mapping do Elasticsearch (índice `notas_fiscais_auditoria`)
 
@@ -302,7 +305,7 @@ SQLite ──triggers──> outbox_evento ──publicador──> RabbitMQ ─�
                                                       └─(falha/esgotou tentativas)─> DLQ
 ```
 
-- **Origem única:** toda escrita acontece no SQLite (desktop ou `/crud`, de forma síncrona, devolvendo os ids). O Elasticsearch só recebe documentos pelo canal assíncrono, **como estão no SQLite** (sem normalização). Os analyzers do mapping continuam.
+- **Origem única.** O desktop e o `/crud` gravam no SQLite e retornam os IDs gerados. A integração envia ao Elasticsearch os dados originais do SQLite, tanto nas atualizações incrementais quanto na carga em massa. Os analyzers do mapping são aplicados na indexação e na busca.
 - **Sincronização contínua:** `INSERT`, `UPDATE` e `DELETE` em `nota_fiscal` e `item_nota`, e `UPDATE` em `participante` e `produto`, gravam um evento (`nota.criada`, `nota.atualizada`, `nota.excluida`) no outbox, na mesma transação. O publicador envia os eventos pendentes ao RabbitMQ e o consumidor grava no Elasticsearch, devolvendo o resultado ao outbox (`aplicado_em` ou `falhou_em`), que alimenta o aviso "sincronizando" do `/crud`.
 - **Garantias do consumidor:** confirma a mensagem só depois de gravar; erros transitórios são repetidos com espera crescente (1 s, 2 s, 4 s…); erros permanentes e tentativas esgotadas vão para a DLQ `notas.elasticsearch.dlq`, listada em `/integracao` e reenviável; duplicatas e eventos fora de ordem são tratados por `event_id` e pela versão externa do Elasticsearch (id da linha do outbox).
 - **Conferência ao (re)ativar:** o índice guarda o `banco_id` do banco que o originou; se for outro, é recriado. Depois a reconciliação compara SQLite × Elasticsearch (faltando, sobrando, divergentes) e enfileira eventos de correção: o SQLite sempre prevalece.

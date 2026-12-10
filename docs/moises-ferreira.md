@@ -30,17 +30,17 @@ Preparou o ambiente para a integração orientada a eventos (RabbitMQ + FastStre
 - **`bc89a97`** — Criou o contrato dos eventos (`nota.criada`, `nota.atualizada`, `nota.excluida`) com `event_id`, `occurred_at`, `source`, `aggregate_id`, `version` e `payload`, validado com Pydantic. [Eventos](../src/integracao/eventos.py)
 - **`8d93122`** — Criou os testes da integração: normalização, outbox, publicador, consumidor, sincronização inversa, bootstrap e reconciliação. [Testes](../tests/test_integracao.py)
 
-## Validação e pendências
+## Validação e pontos levantados na Entrega 1
 
 Os testes de `tests/test_integracao.py` rodam sem Docker, com um Elasticsearch simulado e o `TestRabbitBroker` do FastStream. Eles cobrem criação, atualização e exclusão chegando ao Elasticsearch, RabbitMQ e Elasticsearch indisponíveis, mensagem duplicada, evento antigo após um novo, dados sujos, importação do Elasticsearch para o SQLite e reexecução sem duplicar. Na versão validada, a suíte do projeto passou (32 aprovados e 3 ignorados). A normalização foi aplicada às 33.699 notas do `db_relacional` sem erro. O outbox foi exercitado com o `orm.py` real em uma cópia do banco, sem alterar o `orm.py` nem o Desktop MVC.
 
-A entrega do integrante 7 está **pronta**: normalização, sincronização nos dois sentidos, prevenção de duplicatas e integração orientada a eventos estão implementadas. Ficam as pendências abaixo.
+A Entrega 1 incluiu normalização, sincronização nos dois sentidos, prevenção de duplicatas e integração orientada a eventos. Os pontos abaixo descrevem a revisão daquela versão. O fechamento da Entrega 2 registra a arquitetura adotada.
 
-- **Validação com serviços reais.** Falta rodar o fluxo completo com RabbitMQ e Elasticsearch ativos. Os pontos de maior risco são a topologia da DLQ e o versionamento externo em documentos já carregados pelo bootstrap.
+- **Validação com serviços reais.** Na Entrega 1, a revisão registrou a topologia da DLQ e o versionamento externo como casos a validar com RabbitMQ e Elasticsearch ativos. Essa validação foi concluída na Entrega 2.
 - **Reprocessamento da DLQ.** Mensagens que esgotam as tentativas (indisponibilidade do Elasticsearch por mais de cerca de 15 segundos com a configuração padrão) vão para a DLQ e não voltam sozinhas. A reconciliação com `--corrigir` as recoloca no fluxo.
-- **Triggers no banco versionado.** O comando `python -m src.integracao.outbox --instalar` altera `database/db_relacional`, que está no Git. O grupo precisa decidir se o banco instalado será versionado.
+- **Triggers no banco versionado.** Na Entrega 1, o instalador de outbox alterava o banco versionado. Na Entrega 2, as triggers são instaladas na cópia local criada a partir da carga compactada.
 - **Proteção por `event_id`.** A memória dos eventos vistos não sobrevive a reinício do consumidor. A proteção durável é a versão externa do Elasticsearch, que pode deixar um documento reaparecer se um evento de criação antigo chegar depois da janela de retenção de exclusões do Elasticsearch (cerca de 60 segundos por padrão). A reconciliação cobre esse caso.
-- **Script de iniciação.** O comportamento padrão de `python -m src.integracao.integrador` passou a ser o bootstrap seguro, que se recusa a rodar sobre um índice populado. Isso afeta `infra/iniciar.sh --popular`, que o integrante 2 precisa conhecer.
+- **Script de inicialização.** O bootstrap e a opção `--popular` faziam parte do fluxo da Entrega 1. Na Entrega 2, o servidor coordena a carga.
 
 [Guia de responsabilidades](../guia_de_responsabilidades_da_equipe.md#2-detalhamento-por-integrante)
 
@@ -49,7 +49,7 @@ A entrega do integrante 7 está **pronta**: normalização, sincronização nos 
 - 08/12/2026 · commit `ee3ea67` — Adições relacionadas à entrega 2, no escopo do Integrante 7.
 - O SQLite gera os eventos do outbox. O publicador e o consumidor mantêm o Elasticsearch atualizado via RabbitMQ. As falhas podem ser consultadas e reenviadas. A carga em massa usa o snapshot SQLite e fecha os eventos cobertos por ele.
 - O código mantém a restauração de `database/db_relacional` a partir de `database/carga_inicial.sql.gz`. A leitura de estado usa as tabelas já presentes na base da entrega 2.
-- Os testes em `tests/test_integracao.py` usam um Elasticsearch simulado e o `TestRabbitBroker`. A validação com serviços reais e a ligação das páginas ao middleware dependem das tarefas T6.3, T2.1, T2.2 e T5.3.
+- Os testes em `tests/test_integracao.py` usam um Elasticsearch simulado e o `TestRabbitBroker`. O servidor e as páginas foram integrados nas tarefas T2.1, T2.2 e T5.3. T6.3 registrou a validação com serviços ativos.
 - Os comandos para rodar a integração estão no [README](../README.md#como-rodar).
 
 **08/12/2026 · Ajustes de T7.1 e T7.11**
@@ -57,6 +57,7 @@ A entrega do integrante 7 está **pronta**: normalização, sincronização nos 
 - O commit `54d0278` removeu o módulo legado de normalização. Na carga em massa, a conferência de leitura e contagem passou a ocorrer antes de marcar o outbox como aplicado. Quando a leitura ou a contagem fica incompleta, o marcador de carga permanece ativo e o próximo ciclo pode retomá-la. [Carga em massa](../src/integracao/carga_massa.py)
 - A suíte cobre uma contagem menor que a esperada, a preservação dos eventos pendentes e a conclusão após a retomada. A validação com Elasticsearch e RabbitMQ reais foi concluída na T6.3. [Testes da integração](../tests/test_integracao.py)
 
-**10/12/2026 · Fechamento da T7.11**
+**10/12/2026 · `21d88c7` · Fechamento de T7.1 a T7.11**
 
-- Contagem de documentos acima da esperada na carga em massa é aceita, com aviso no log; só a contagem menor falha. Índice existente porém vazio, havendo notas no SQLite, dispara a carga em massa (RN21).
+- Mateus de Almeida Souza adicionou o aviso para contagem acima da esperada. Uma contagem abaixo do mínimo interrompe a carga. Uma contagem acima permite concluí-la.
+- A carga em massa cobre criação e recriação do índice, `--forcar` e retomada de carga interrompida. A equipe manteve a reconciliação para um índice existente e vazio com o `banco_id` atual quando não existe marcador de carga. [Fechamento da entrega](../guia_de_responsabilidades_da_equipe.md#encerramento-da-entrega-2)
