@@ -8,7 +8,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f5fbf'/%3E%3Cpath d='M10 7h9l4 4v14H10z' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M13 16h7M13 20h5' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/crud/static/crud.css">
 </head>
-<body>
+<body data-escrita="0">
 <!-- Ícones (SVG inline, sem dependências externas) -->
 <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
   <symbol id="i-logo" viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
@@ -20,6 +20,7 @@
   <symbol id="i-ver" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-editar" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
   <symbol id="i-excluir" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-editar-zero" viewBox="0 0 24 24"><path d="M11 20h4"/><path d="M14.5 3.5a2.1 2.1 0 0 1 3 3L6 18l-4 1 1-4z"/><path d="M19 14v6M16 17h6"/></symbol>
   <symbol id="i-fechar" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
   <symbol id="i-esq" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
@@ -83,16 +84,28 @@
       <div class="titulo-pagina">
         <div>
           <h1>Gestão de Notas Fiscais</h1>
-          <p>Cadastre, consulte, edite e exclua notas fiscais armazenadas no Elasticsearch.</p>
+          <p>Consulte as notas no Elasticsearch. Cadastros, alterações e exclusões são gravados no SQLite e chegam ao Elasticsearch pela integração.</p>
         </div>
-        <!-- [E2 T5.2 RN02] Acrescente antes deste botão `btn-nova-zero` ("Nova nota (tudo do zero)", classe `escrita`) e depois dos botões os avisos
-             `<p class="aviso-limite" id="aviso-integracao" role="status" hidden>` e `<p class="aviso-campo" id="sync-status" role="status" hidden>`. Classe `escrita` neste botão também. -->
-        <button type="button" class="btn btn-primario btn-grande" id="btn-nova">
-          <svg><use href="#i-mais"/></svg>Nova nota fiscal
-        </button>
+        <div class="titulo-acoes">
+          <button type="button" class="btn btn-secundario btn-grande escrita" id="btn-nova-zero"
+                  title="Informe ids existentes ou os dados de participantes e produtos novos">
+            <svg><use href="#i-editar-zero"/></svg>Inserir tudo do zero
+          </button>
+          <button type="button" class="btn btn-primario btn-grande escrita" id="btn-nova"
+                  title="Informe os ids de participantes e produtos já cadastrados">
+            <svg><use href="#i-mais"/></svg>Nova nota fiscal
+          </button>
+        </div>
       </div>
 
-      <!-- Indicadores (todos calculados a partir da API) -->
+      <!-- Estado da integração (GET /integracao/api/estado): fora de `ativa`, o /crud fica somente leitura (RN14, RN16, RN26) -->
+      <p class="aviso-limite aviso-integracao" id="aviso-integracao" role="status" data-estado="verificando">
+        <svg><use href="#i-alerta"/></svg><span id="aviso-integracao-texto">Verificando o estado da integração. A gravação fica bloqueada até a confirmação.</span>
+      </p>
+      <!-- Acompanhamento da sincronização das notas gravadas (GET /crud/api/notas/{id}/situacao) -->
+      <ul class="sync-status" id="sync-status" aria-label="Sincronização com o Elasticsearch" aria-live="polite" hidden></ul>
+
+      <!-- Indicadores -->
       <section class="indicadores" aria-label="Indicadores">
         <article class="card-indicador">
           <span class="indicador-icone azul"><svg><use href="#i-notas"/></svg></span>
@@ -100,15 +113,14 @@
           <p class="indicador-nota">no índice documental</p></div>
         </article>
         <article class="card-indicador">
-          <span class="indicador-icone marinho"><svg><use href="#i-banco"/></svg></span>
-          <!-- [E2 T5.2] Trocar os dois indicadores de origem (este e `ind-elastico`) por "Integração" (`ind-integracao`) e "Pendentes de sincronização" (`ind-pendencias`). `ind-total` e `ind-valor-pagina` ficam. -->
-          <div><p class="indicador-rotulo">Origem relacional</p><p class="indicador-valor" id="ind-relacional">—</p>
-          <p class="indicador-nota" id="ind-relacional-pct">carregadas do SQLite</p></div>
+          <span class="indicador-icone marinho"><svg><use href="#i-api"/></svg></span>
+          <div><p class="indicador-rotulo">Integração</p><p class="indicador-valor" id="ind-integracao" data-estado="verificando">—</p>
+          <p class="indicador-nota" id="ind-integracao-nota">verificando…</p></div>
         </article>
         <article class="card-indicador">
           <span class="indicador-icone celeste"><svg><use href="#i-nuvem"/></svg></span>
-          <div><p class="indicador-rotulo">Criadas no Elasticsearch</p><p class="indicador-valor" id="ind-elastico">—</p>
-          <p class="indicador-nota">cadastradas pela API REST</p></div>
+          <div><p class="indicador-rotulo">Pendentes de sincronização</p><p class="indicador-valor" id="ind-pendencias">—</p>
+          <p class="indicador-nota" id="ind-pendencias-nota">notas aguardando o Elasticsearch</p></div>
         </article>
         <article class="card-indicador">
           <span class="indicador-icone cinza"><svg><use href="#i-moeda"/></svg></span>
@@ -122,10 +134,10 @@
         <form id="form-filtros" class="filtros">
           <h2 id="titulo-filtros" class="sr-only">Filtros</h2>
           <div class="campo campo-busca">
-            <label for="f-texto">Buscar</label>
+            <label for="f-texto">Buscar <span class="dica-busca">· só números também procuram o nº da nota</span></label>
             <div class="input-icone">
               <svg><use href="#i-busca"/></svg>
-              <input id="f-texto" type="search" placeholder="Participante, CPF/CNPJ ou produto" autocomplete="off">
+              <input id="f-texto" type="search" placeholder="Participante, CPF/CNPJ, produto ou nº da nota" autocomplete="off">
             </div>
           </div>
           <div class="campo">
@@ -135,15 +147,6 @@
           <div class="campo">
             <label for="f-data-fim">Emissão até</label>
             <input id="f-data-fim" type="date">
-          </div>
-          <div class="campo">
-            <label for="f-origem">Origem</label>
-            <!-- [E2 T5.2] REMOVER o `<select id="f-origem">` inteiro com o seu `<label>`. -->
-            <select id="f-origem">
-              <option value="">Todas as origens</option>
-              <option value="relacional">Relacional (SQLite)</option>
-              <option value="elastico">Elasticsearch</option>
-            </select>
           </div>
           <div class="filtros-acoes">
             <button type="button" class="btn btn-secundario" id="btn-limpar">Limpar</button>
@@ -175,7 +178,6 @@
                 <th scope="col">Comprador</th>
                 <th scope="col" class="num col-itens">Itens</th>
                 <th scope="col" class="num">Valor total</th>
-                <th scope="col">Origem</th>
                 <th scope="col" class="col-acoes"><span class="sr-only">Ações</span></th>
               </tr>
             </thead>
@@ -222,11 +224,12 @@
     </header>
 
     <div class="modal-corpo">
+      <p class="aviso-campo aviso-escrita" role="status" hidden></p>
       <div class="alerta-form" id="alerta-form" role="alert" hidden></div>
 
       <section class="secao-form">
         <h3><span class="secao-icone"><svg><use href="#i-notas"/></svg></span>Informações da nota fiscal</h3>
-        <div class="grade grade-3">
+        <div class="grade grade-2">
           <div class="campo">
             <label for="n-data">Data de emissão *</label>
             <input id="n-data" type="date" required aria-describedby="erro-n-data">
@@ -236,94 +239,83 @@
             <span class="rotulo">Identificador</span>
             <p class="valor-fixo" id="n-id">Gerado automaticamente</p>
           </div>
-          <div class="campo">
-            <span class="rotulo">Origem</span>
-            <!-- [E2 T5.2] REMOVER este bloco (campo "Origem" do formulário). -->
-            <p class="valor-fixo" id="n-origem"><span class="selo selo-elastico">Elasticsearch</span></p>
-          </div>
         </div>
       </section>
 
       <div class="grade grade-2 participantes">
-        <section class="secao-form">
-          <h3><span class="secao-icone"><svg><use href="#i-vendedor"/></svg></span>Dados do vendedor</h3>
+        <section class="secao-form" aria-labelledby="titulo-v">
+          <h3 id="titulo-v"><span class="secao-icone"><svg><use href="#i-vendedor"/></svg></span>Dados do vendedor</h3>
+          <p class="dica-modo so-zero">Informe o id de um participante já cadastrado <strong>ou</strong> o nome e o documento de um novo.</p>
+          <p class="dica-modo so-padrao">Informe o id de um participante já cadastrado. Os dados dele aparecem bloqueados para conferência.</p>
           <div class="campo">
-            <label for="v-nome">Nome ou razão social *</label>
-            <!-- [E2 T5.2 RN02] Em cada seção de participante (vendedor `v-`, comprador `c-`): ANTES do nome, `<input id="v-id" type="number" min="1" step="1">` + `<p class="ref-nome" id="v-ref">`; nome/documento perdem o `required`;
-                 REMOVER `v-tipo` / `c-tipo` (selects de PF/PJ); depois do documento `<div class="parecidos" id="v-parecidos" hidden>`. Idem `c-`. Em modo padrão, nome e documento ficam ocultos (CSS `.modo-zero`). -->
-            <input id="v-nome" type="text" maxlength="255" required autocomplete="off" aria-describedby="erro-v-nome">
-            <p class="erro-campo" id="erro-v-nome"></p>
+            <label for="v-id" data-rotulo-padrao="Id do participante *" data-rotulo-zero="Id do participante (se já cadastrado)">Id do participante *</label>
+            <input id="v-id" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" data-tipo="participante"
+                   aria-describedby="erro-v-id v-ref">
+            <p class="erro-campo" id="erro-v-id"></p>
+            <p class="ref-nome" id="v-ref" aria-live="polite"></p>
           </div>
           <div class="grade grade-doc">
             <div class="campo">
-              <label for="v-documento">CPF ou CNPJ *</label>
-              <input id="v-documento" type="text" maxlength="30" required autocomplete="off" inputmode="numeric" aria-describedby="erro-v-documento">
+              <label for="v-nome">Nome ou razão social</label>
+              <input id="v-nome" type="text" maxlength="255" autocomplete="off" aria-describedby="erro-v-nome">
+              <p class="erro-campo" id="erro-v-nome"></p>
+            </div>
+            <div class="campo">
+              <label for="v-documento">CPF ou CNPJ</label>
+              <input id="v-documento" type="text" maxlength="30" autocomplete="off" inputmode="numeric" aria-describedby="erro-v-documento">
               <p class="erro-campo" id="erro-v-documento"></p>
             </div>
-            <div class="campo">
-              <label for="v-tipo">Tipo</label>
-              <select id="v-tipo"><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select>
-            </div>
           </div>
+          <div class="parecidos" id="v-parecidos" role="status" hidden></div>
         </section>
 
-        <section class="secao-form">
-          <h3><span class="secao-icone"><svg><use href="#i-comprador"/></svg></span>Dados do comprador</h3>
+        <section class="secao-form" aria-labelledby="titulo-c">
+          <h3 id="titulo-c"><span class="secao-icone"><svg><use href="#i-comprador"/></svg></span>Dados do comprador</h3>
+          <p class="dica-modo so-zero">Informe o id de um participante já cadastrado <strong>ou</strong> o nome e o documento de um novo.</p>
+          <p class="dica-modo so-padrao">Informe o id de um participante já cadastrado. Os dados dele aparecem bloqueados para conferência.</p>
           <div class="campo">
-            <label for="c-nome">Nome ou razão social *</label>
-            <input id="c-nome" type="text" maxlength="255" required autocomplete="off" aria-describedby="erro-c-nome">
-            <p class="erro-campo" id="erro-c-nome"></p>
+            <label for="c-id" data-rotulo-padrao="Id do participante *" data-rotulo-zero="Id do participante (se já cadastrado)">Id do participante *</label>
+            <input id="c-id" type="number" min="1" step="1" inputmode="numeric" autocomplete="off" data-tipo="participante"
+                   aria-describedby="erro-c-id c-ref">
+            <p class="erro-campo" id="erro-c-id"></p>
+            <p class="ref-nome" id="c-ref" aria-live="polite"></p>
           </div>
           <div class="grade grade-doc">
             <div class="campo">
-              <label for="c-documento">CPF ou CNPJ *</label>
-              <input id="c-documento" type="text" maxlength="30" required autocomplete="off" inputmode="numeric" aria-describedby="erro-c-documento">
-              <p class="erro-campo" id="erro-c-documento"></p>
+              <label for="c-nome">Nome ou razão social</label>
+              <input id="c-nome" type="text" maxlength="255" autocomplete="off" aria-describedby="erro-c-nome">
+              <p class="erro-campo" id="erro-c-nome"></p>
             </div>
             <div class="campo">
-              <label for="c-tipo">Tipo</label>
-              <select id="c-tipo"><option value="">Não informado</option><option value="PF">Pessoa física</option><option value="PJ">Pessoa jurídica</option></select>
+              <label for="c-documento">CPF ou CNPJ</label>
+              <input id="c-documento" type="text" maxlength="30" autocomplete="off" inputmode="numeric" aria-describedby="erro-c-documento">
+              <p class="erro-campo" id="erro-c-documento"></p>
             </div>
           </div>
+          <div class="parecidos" id="c-parecidos" role="status" hidden></div>
         </section>
       </div>
 
       <section class="secao-form">
         <div class="secao-titulo-acao">
-          <h3><span class="secao-icone"><svg><use href="#i-produto"/></svg></span>Produtos e itens</h3>
+          <h3><span class="secao-icone"><svg><use href="#i-produto"/></svg></span>Produtos e itens *</h3>
           <button type="button" class="btn btn-secundario btn-pequeno" id="btn-add-item"><svg><use href="#i-mais"/></svg>Adicionar produto</button>
         </div>
+        <p class="dica-modo so-zero">Em cada item, informe o id de um produto já cadastrado <strong>ou</strong> o nome e a unidade de um novo (GTIN opcional).</p>
+        <p class="dica-modo so-padrao">Em cada item, informe o id de um produto já cadastrado. Os dados dele aparecem bloqueados para conferência.</p>
+        <p class="dica-modo">O total de cada item e o da nota são calculados pelo sistema.</p>
         <div id="itens" class="itens"></div>
         <div class="itens-vazio" id="itens-vazio" hidden>
           <svg><use href="#i-produto"/></svg>
-          <p>Nenhum produto adicionado. Uma nota pode ser salva sem itens, mas recomenda-se informá-los.</p>
+          <p>Nenhum produto adicionado. A nota precisa de pelo menos um item.</p>
         </div>
       </section>
 
-      <section class="secao-form secao-resumo">
-        <h3><span class="secao-icone"><svg><use href="#i-calc"/></svg></span>Resumo financeiro</h3>
-        <div class="resumo-financeiro">
-          <dl class="resumo-numeros">
-            <div><dt>Produtos</dt><dd id="r-qtd-itens">0</dd></div>
-            <div><dt>Soma dos itens</dt><dd id="r-soma">R$ 0,00</dd></div>
-          </dl>
-          <div class="campo campo-total">
-            <label for="n-valor">Valor total da nota (R$) *</label>
-            <div class="input-com-botao">
-              <!-- [E2 T5.2 RN08 RN09] REMOVER o campo "Valor total" e o botão `#btn-somar`; REMOVER também `#aviso-total`, `#r-soma` e o bloco de resumo. O total aparece só na lista e no detalhe (vem calculado). -->
-              <input id="n-valor" type="number" min="0" step="0.01" required inputmode="decimal" aria-describedby="erro-n-valor aviso-total">
-              <button type="button" class="btn btn-secundario" id="btn-somar" title="Preencher com a soma dos itens">Usar soma</button>
-            </div>
-            <p class="erro-campo" id="erro-n-valor"></p>
-            <p class="aviso-campo" id="aviso-total" hidden></p>
-          </div>
-        </div>
-      </section>
     </div>
 
     <footer class="modal-rodape">
       <button type="button" class="btn btn-secundario" data-fechar>Cancelar</button>
-      <button type="submit" class="btn btn-primario" id="btn-salvar"><span class="spinner spinner-claro" aria-hidden="true" hidden></span><span class="rotulo-btn">Salvar nota fiscal</span></button>
+      <button type="submit" class="btn btn-primario escrita" id="btn-salvar"><span class="spinner spinner-claro" aria-hidden="true" hidden></span><span class="rotulo-btn">Salvar nota fiscal</span></button>
     </footer>
   </form>
 </dialog>
@@ -340,7 +332,8 @@
   <div class="modal-corpo" id="corpo-detalhe"></div>
   <footer class="modal-rodape">
     <button type="button" class="btn btn-secundario" data-fechar>Fechar</button>
-    <button type="button" class="btn btn-primario" id="btn-detalhe-editar"><svg><use href="#i-editar"/></svg>Editar nota</button>
+    <button type="button" class="btn btn-secundario escrita" id="btn-detalhe-editar-zero" title="Permite trocar participantes e produtos por cadastros novos"><svg><use href="#i-editar-zero"/></svg>Alterar tudo do zero</button>
+    <button type="button" class="btn btn-primario escrita" id="btn-detalhe-editar"><svg><use href="#i-editar"/></svg>Editar nota</button>
   </footer>
 </dialog>
 
@@ -351,10 +344,11 @@
     <h2 id="titulo-excluir">Excluir nota fiscal?</h2>
     <p id="texto-excluir"></p>
     <p class="confirmacao-aviso">Esta ação não pode ser desfeita.</p>
+    <p class="aviso-campo aviso-escrita" role="status" hidden></p>
   </div>
   <footer class="modal-rodape">
     <button type="button" class="btn btn-secundario" data-fechar autofocus>Cancelar</button>
-    <button type="button" class="btn btn-perigo" id="btn-confirmar-exclusao"><span class="spinner spinner-claro" aria-hidden="true" hidden></span><span class="rotulo-btn">Excluir nota</span></button>
+    <button type="button" class="btn btn-perigo escrita" id="btn-confirmar-exclusao"><span class="spinner spinner-claro" aria-hidden="true" hidden></span><span class="rotulo-btn">Excluir nota</span></button>
   </footer>
 </dialog>
 
