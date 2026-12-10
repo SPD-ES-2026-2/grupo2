@@ -166,7 +166,7 @@ def _estrutura(conexao) -> dict:
     saida = {}
     tabelas = [r[0] for r in conexao.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
-        "AND name != 'outbox_evento'")]
+        "AND name NOT IN ('outbox_evento', 'integracao_estado', 'processo_sinal')")]   # só as tabelas de negócio
     for t in tabelas:
         colunas = {}
         for _cid, nome, _tipo, notnull, _padrao, pk in conexao.execute(f"PRAGMA table_info({t})"):

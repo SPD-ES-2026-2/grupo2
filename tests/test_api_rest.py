@@ -375,13 +375,37 @@ def test_pagina_crud_e_estaticos(cliente):
 
 
 def test_servidor_inclui_o_crud():
-    """A montagem real do servidor. Depende de src/aplicacao/api_integracao.py (T2.2, integrante 2)."""
-    pytest.importorskip("src.aplicacao.api_integracao", reason="api_integracao.py (T2.2) ainda não existe")
+    """A montagem real do servidor (src/aplicacao/servidor.py, com o api_integracao.py da T2.2).
+
+    Nas versões novas do FastAPI, `app.routes` guarda cada `include_router` como um único objeto, sem os caminhos
+    das rotas. Por isso a conferência usa o OpenAPI (rotas e métodos registrados) e requisições reais. O cliente é
+    criado sem `with`: o ciclo de vida (publicador e consumidor) não sobe, e nenhuma requisição usa banco."""
     from src.aplicacao import servidor
 
-    caminhos = {getattr(rota, "path", None) for rota in servidor.app.routes}
-    assert {"/crud", URL, f"{URL}/{{id_nota}}", f"{URL}/{{id_nota}}/edicao", f"{URL}/{{id_nota}}/situacao",
-            "/crud/static"} <= caminhos
+    metodos = {caminho: set(operacoes) for caminho, operacoes in servidor.app.openapi()["paths"].items()}
+    esperado = {
+        "/crud": {"get"},
+        URL: {"get", "post"},
+        f"{URL}/{{id_nota}}": {"get", "put", "delete"},
+        f"{URL}/{{id_nota}}/edicao": {"get"},
+        f"{URL}/{{id_nota}}/situacao": {"get"},
+        "/crud/api/participantes/parecidos": {"get"},
+        "/crud/api/participantes/{id_participante}": {"get"},
+        "/crud/api/produtos/parecidos": {"get"},
+        "/crud/api/produtos/{id_produto}": {"get"},
+    }
+    for caminho, verbos in esperado.items():
+        assert verbos <= metodos.get(caminho, set()), caminho
+    assert "/integracao/api/estado" in metodos                       # usado pela tela para o modo somente leitura
+
+    cliente = TestClient(servidor.app)
+    pagina = cliente.get("/crud")
+    assert pagina.status_code == 200 and "/crud/static/crud.js" in pagina.text
+    assert cliente.get("/crud/static/crud.js").status_code == 200
+    assert cliente.get("/crud/static/crud.css").status_code == 200
+    # a ordem das rotas vale no servidor real: sem `documento`, o erro é do parâmetro, não de um id inválido
+    resposta = cliente.get("/crud/api/participantes/parecidos")
+    assert resposta.status_code == 422 and resposta.json()["detail"][0]["loc"] == ["query", "documento"]
 
 
 def test_rotas_parecidos_declaradas_antes_das_rotas_por_id():
@@ -639,15 +663,36 @@ def test_mesmo_participante_como_vendedor_e_comprador(cliente):
     assert nota["id_vendedor"] == nota["id_comprador"] == 1
 
 
-def test_cadastro_gera_somente_eventos_da_nota_no_outbox(cliente, banco):
-    """Os gatilhos registram a nota (e seus itens) na mesma transação; cadastros novos não geram evento próprio."""
+def test_cadastro_gera_somente_eventos_da_nota_no_outbox(cliente, banco, es):
+    """Os gatilhos registram a nota (e seus itens) na mesma transação; cadastros novos não geram evento próprio.
+
+    Quantas linhas um cadastro gera no outbox é detalhe interno do orm.py (hoje a nota nasce com total 0 e o
+    recálculo gera mais um `nota.atualizada`). Nenhuma regra fixa esse número: o publicador junta as linhas da
+    mesma nota em UM evento (`outbox.agrupar_por_nota`). Por isso o teste confere as garantias da sincronização,
+    não a sequência exata."""
+    antes = _ultimo_evento(banco)
     resposta = cliente.post(URL, json=_nota_do_zero(itens=[
         {"produto": {"nome_produto": "Café torrado", "unidade": "PCT"}, "quantidade": "1", "valor_unitario": "5"},
         {"id_produto": 1, "quantidade": "1", "valor_unitario": "5"}]))
+    assert resposta.status_code == 201, resposta.text
     id_nota = resposta.json()["id_nota"]
-    assert _eventos(banco) == [("nota.criada", id_nota), ("nota.atualizada", id_nota), ("nota.atualizada", id_nota)]
+
+    eventos = _eventos(banco, antes)
+    tipos = [tipo for tipo, _ in eventos]
+    assert eventos and {aggregate for _, aggregate in eventos} == {id_nota}   # só da nota (nada de participante/produto)
+    assert tipos[0] == "nota.criada" and tipos.count("nota.criada") == 1    # criada uma vez, antes de tudo
+    assert set(tipos[1:]) <= {"nota.atualizada"}                             # nenhuma exclusão nem tipo estranho
+
     with closing(outbox.conectar(banco)) as conn:
+        grupos = outbox.agrupar_por_nota(outbox.buscar_pendentes(conn))
+        assert [(g["aggregate_id"], g["event_type"]) for g in grupos] == [(id_nota, "nota.criada")]
+        assert grupos[0]["versao"] == _ultimo_evento(banco)                  # a versão é a da última linha
         assert outbox.contar_pendentes(conn) == 1 and outbox.situacao_da_nota(conn, id_nota) == "pendente"
+
+    aplicar_eventos(banco, es)
+    assert _situacao(cliente, id_nota) == "sincronizada"
+    documento = es.docs[str(id_nota)]
+    assert documento["valor_total"] == 10.0 and len(documento["itens"]) == 2   # o Elasticsearch recebe a nota completa
 
 
 def test_numeros_json_viram_texto_sem_perder_casas(cliente):
@@ -853,10 +898,15 @@ def test_entrada_recusada_pelo_contrato(cliente, banco, nota, loc):
     assert _contagens(banco) == antes
 
 
+# Formato do `campo` do ErroRegra (orm.py da entrega 2): participante = caminho do campo no corpo da requisição
+# (vendedor.id_participante); produto novo = item + nome do campo, SEM o "produto" intermediário que o pydantic usa
+# (ex.: ("itens", 0, "nome_produto")). Os dois identificam o item e o campo, que é o que a tela usa para marcar o erro
+# (`campoDoErro` em crud.js: prefixo do participante, índice do item e último elemento). A diferença em relação ao
+# caminho do pydantic está registrada como pendência do orm.py.
 @pytest.mark.parametrize("nota, loc", [
-    (_nota(vendedor={"id_participante": 99}), ("body", "id_vendedor")),
-    (_nota(comprador={"id_participante": 99}), ("body", "id_comprador")),
-    (_nota(vendedor={"id_participante": ID_MAXIMO}), ("body", "id_vendedor")),          # no limite: só não existe
+    (_nota(vendedor={"id_participante": 99}), ("body", "vendedor", "id_participante")),
+    (_nota(comprador={"id_participante": 99}), ("body", "comprador", "id_participante")),
+    (_nota(vendedor={"id_participante": ID_MAXIMO}), ("body", "vendedor", "id_participante")),  # no limite: só não existe
     (_nota(itens=[{"id_produto": 99, "quantidade": "1", "valor_unitario": "1"}]), ("body", "itens", 0, "id_produto")),
     (_nota(itens=[{"id_produto": 1, "quantidade": "1", "valor_unitario": "1"},
                   {"id_produto": 1, "quantidade": "2", "valor_unitario": "1"}]), ("body", "itens", 1, "id_produto")),
@@ -875,9 +925,9 @@ def test_entrada_recusada_pelo_contrato(cliente, banco, nota, loc):
     (_nota(vendedor={"nome": "Fulano", "documento": " \t "}), ("body", "vendedor", "documento")),
     (_nota(comprador={"nome": "  ", "documento": "123"}), ("body", "comprador", "nome")),
     (_nota(itens=[{"produto": {"nome_produto": "   ", "unidade": "UN"}, "quantidade": "1", "valor_unitario": "1"}]),
-     ("body", "itens", 0, "produto", "nome_produto")),
+     ("body", "itens", 0, "nome_produto")),
     (_nota(itens=[{"produto": {"nome_produto": "Pão", "unidade": "  "}, "quantidade": "1", "valor_unitario": "1"}]),
-     ("body", "itens", 0, "produto", "unidade")),
+     ("body", "itens", 0, "unidade")),
     (_nota(itens=[{"id_produto": 1, "quantidade": "   ", "valor_unitario": "1"}]), ("body", "itens", 0, "quantidade")),
 ])
 def test_regra_de_negocio_recusada_com_o_campo(cliente, banco, nota, loc):
@@ -1016,6 +1066,9 @@ def test_textos_gravados_como_digitados(cliente, banco, es):
 
 @pytest.mark.parametrize("gtin", [None, "", "   "])
 def test_gtin_opcional(cliente, banco, gtin):
+    """RN07: GTIN é opcional. Vazio ou só com espaços significa "não informado" e é gravado como NULL.
+    PENDÊNCIA EXTERNA (orm.py, integrante 4): na entrega 2, `_novo_produto` deixou de converter o GTIN em branco
+    para NULL e grava "" ou "   " como veio. Os casos "" e "   " falham até isso ser alinhado."""
     produto = {"nome_produto": "Sem código", "unidade": "UN"}
     if gtin is not None:
         produto["gtin"] = gtin
