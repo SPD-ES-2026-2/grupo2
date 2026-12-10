@@ -248,67 +248,6 @@ Atualize esta seção, o [guia de responsabilidades](guia_de_responsabilidades_d
 | 8 | Mateus Almeida | Busca `/busca` | **Pronto** |
 | — | Marcelo Akira Inuzuka | Inicialização do repositório | Registrado |
 
-### Detalhe por pessoa
-
-#### Deivison Oliveira da Silva — Integrante 1 (banco relacional)
-- `ab88024` (25/11): estrutura inicial do projeto, banco `db_relacional` populado, script de geração dos dados e guia de responsabilidades. O Git registra o commit como `sicdavyd`.
-- `c4f1a4c` (25/11): registro do responsável pela criação e pela carga inicial do banco.
-- **Validação:** integridade e chaves estrangeiras verificadas.
-- `dedefb8`: ampliou a base para 33.699 notas, 33.699 participantes, 235 produtos e 101.308 itens e a exportou em `database/carga_inicial.sql.gz`.
-- 07/12 (entrega 2, ainda sem commit; autor **A confirmar**): **T1.1** cópia local automática (`garantir_banco`, atômica e sem sobrescrever); **T1.2** tabelas de controle, modo WAL e espera de 30 s por bloqueio (`SQLITE_TIMEOUT_S`); **T1.3** conferência RN01/RN03/RN08 (`conferir_base`). Testes: `tests/test_inicializacao_banco.py`, `tests/test_controle.py` e `tests/test_conferencia_base.py`.
-- **Relatório:** [docs/deivison-oliveira-da-silva.md](docs/deivison-oliveira-da-silva.md)
-
-#### Mateus Almeida — Integrantes 2, 6 e 8 (infraestrutura, testes unitários e busca)
-- `8e46051` (29/11), **infraestrutura (integrante 2):** Docker Compose com verificação de saúde do Elasticsearch e perfil opcional do Kibana, scripts de inicialização para Windows e Bash, `src/config.py`, servidor HTTP que reúne `/busca` e `/crud` e documentação do mapping.
-- `8e46051` (29/11), **busca (integrante 8):** página `/busca` com busca por similaridade, filtro por data, seleção de resultados, resumo e exportação em JSON.
-- `8e46051` (29/11), **base para os demais:** CRUD em SQL puro e com chamadas diretas ao Elasticsearch, estrutura inicial do desktop, página-base de `/crud` e esquema e roteiro de testes de persistência. Essas partes foram reaproveitadas por Thiago, Mateus Silva e Amanda, e o roteiro de testes serviu de base para a suíte do integrante 6.
-- 05/12 (alterações ainda sem commit), `tests/test_persistencia.py`: suíte de persistência com 180 testes (134 rodam sem Elasticsearch e 46 exigem Elasticsearch ativo), seguindo o roteiro do arquivo.
-  - **Classes de domínio (`models.py`):** colunas, chaves (inclusive a PK composta de `item_nota`), `NOT NULL`, chaves estrangeiras, tipos, relacionamentos e cascata. O `tests/schema_teste.sql` é comparado com os modelos e com o esquema do banco real (somente leitura), para não divergir.
-  - **Repositório relacional (`orm.py`):** CRUD das quatro entidades, filtros, paginação, `ErroIntegridade` (`NOT NULL`, FK, PK duplicada, exclusão de registro referenciado), nota e itens na mesma transação (tudo ou nada), exclusão em cascata, relação N:N e tipos.
-  - **Repositório documental (`odm.py`):** validação, mapping, consultas e CRUD com cliente simulado (sem Elasticsearch) e, com Elasticsearch ativo, mapping `strict`, `nested`, busca sem acento, filtros e carga em lote em índice temporário.
-  - **Integrador:** `montar_documentos` e a carga relacional → Elastic (versão original; a suíte foi reescrita na revisão para o novo contrato, sem normalização).
-- 05/12, `tests/test_busca.py`: testes da busca do integrante 8, também de sua autoria (`rapidfuzz`, consultas, serviço e validação da API `/busca`), sem Elasticsearch.
-- **Validação (integrante 6):** `python -m pytest` passou com 244 testes aprovados, 53 pulados (sem Elasticsearch nem Tkinter) e 2 `xfail`. Três defeitos plantados de propósito no `orm.py` e no `odm.py` foram detectados pelos testes.
-- **Pendências (integrante 6):** executar os 46 testes que exigem Elasticsearch ativo (eles são pulados se ele estiver fora do ar) e corrigir a lacuna do `orm.py` registrada nos testes `xfail`: `create_item_nota` converte `None` em `"None"` e não dispara o `NOT NULL` de `quantidade` e `valor_unitario`.
-- **Revisão para a entrega seguinte:** `tests/test_persistencia.py` reescrito (115 testes sem Elasticsearch: regras, totais calculados, odm sem `origem`/`tipo_pessoa`, `montar_documentos`); os testes dependentes de Elasticsearch real e os `xfail` foram removidos. Suíte completa: 273 testes aprovados.
-- **Validação (integrantes 2 e 8):** o Compose passou na validação e a carga preparou 15.000 documentos com cliente Elasticsearch simulado.
-- **Relatório:** [docs/mateus-almeida.md](docs/mateus-almeida.md)
-
-#### Thiago Nascente Borges — Integrante 3 (desktop MVC)
-- Branch `codex/integrante-3-desktop` (29/11): aplicativo Tkinter com quatro cadastros (participantes, produtos, notas e itens), no padrão MVC.
-- Filtros, paginação, formulários de criação e edição, confirmação antes de excluir, navegação da nota para seus itens e uso da chave composta nos itens.
-- Testes do desktop com SQLite temporário e pelos controles Tkinter, em `tests/test_desktop_mvc.py`.
-- **Validação:** 16 testes aprovados no Windows com Tkinter; o desktop abriu as quatro abas com o banco do projeto sem alterá-lo.
-- **Revisão para a entrega seguinte:** editor de nota com itens (total calculado e não exibido), último item protegido, exclusão de participante/produto só se não usados; 17 testes aprovados.
-- **Relatório:** [docs/thiago-nascente-borges.md](docs/thiago-nascente-borges.md)
-
-#### Amanda Soares — Integrante 4 (ORM/ODM)
-- `e91ea25` (02/12), **integrante 4:** migrou `orm.py` para o SQLAlchemy (`SessionLocal`, commit/rollback por operação, `PRAGMA foreign_keys`, `ErroIntegridade`) e `odm.py` para o ODM (`NotaFiscalDoc`, `Search`, `Q`), mantendo nomes, parâmetros e retornos das funções.
-- **Pendência:** validar o `odm.py` com um Elasticsearch ativo.
-- **Relatório:** [docs/amanda-soares.md](docs/amanda-soares.md)
-
-#### Mateus Silva — Integrante 5 (API REST e `/crud`)
-- `b3ec654` (03/12): API REST em `/crud/api/notas` (listagem com filtros e paginação, consulta, cadastro, atualização e exclusão), validação com Pydantic (422/404/503), primeira versão da página `/crud` e testes com `TestClient`.
-- `dcc6b36` (03/12): modernização da interface `/crud` no estilo de painel administrativo, com menu lateral, indicadores, formulários modais, notificações, responsividade e acessibilidade, sem mudanças no backend.
-- `7b731a5` (04/12): integração da branch com a `main` na branch `fix/integrante-5-merge-main`; o único conflito foi na tabela do README.
-- **Validação:** 30 testes aprovados antes da integração, contra Elasticsearch 8.13.4 real, e 61 verificações funcionais da interface no Chrome. A auditoria posterior ao merge foi somente estática.
-- **Revisão para a entrega seguinte:** o `/crud` passou a escrever no SQLite (ids gerados pelo banco, totais calculados, bloqueio sem integração ativa), com modos "existentes" e "tudo do zero", aviso de parecidos, formulário de alteração lido do SQLite e aviso "sincronizando". `tests/test_api_rest.py` reescrito (34 testes).
-- **Pendências:** validar a página `/crud` no navegador com Elasticsearch e RabbitMQ reais.
-- **Relatório:** [docs/mateus-silva.md](docs/mateus-silva.md)
-
-#### Moisés Ferreira — Integrante 7 (integrador e mensageria)
-- `54a0522` (29/11): carga inicial SQLite → Elasticsearch, com `id_nota` como `_id` estável. O Git registra o autor como `Moises Protazio` (`Mokekinho`).
-- 03/12 (`8dcc376`, `e83077c`, `9ca33d8`, `f0f7caa`): RabbitMQ no Docker Compose, FastStream no `requirements.txt`, variáveis de conexão em `src/config.py` e RabbitMQ no `iniciar.sh`.
-- 04/12: `0e37d0b` (configuração de mensageria, fila durável, DLQ e retentativas), `1a9beac` (normalizador de CPF/CNPJ, GTIN, texto, números e datas), `4fa1599` (normalização ligada ao integrador), `6e9c9ac` (outbox e publicador), `488118e` (consumidor com retentativas, DLQ e idempotência), `9892d0e` (sincronização Elasticsearch → SQLite), `ed4d2ce` (bootstrap seguro e reconciliação), `bc89a97` (contrato dos eventos) e `8d93122` (testes de integração).
-- **Validação:** testes sem Docker, com Elasticsearch simulado e `TestRabbitBroker`; normalização aplicada às 33.699 notas sem erro.
-- **Revisão para a entrega seguinte:** integração contínua como único método; SQLite como única origem de escrita; sem normalização, sem `origem`/`tipo_pessoa`, sem sentido Elastic → relacional; estados e sinais de vida; página `/integracao`; DLQ listada e reenviável; `--forcar` com o novo significado; `database/db_local` fora do Git (nome depois substituído por `database/db_relacional`, restaurado de `carga_inicial.sql.gz`). Validação: `tests/test_integracao.py` (34 testes simulados) e execução de ponta a ponta com um serviço compatível com o Elasticsearch e RabbitMQ locais.
-- **Pendências:** repetir a validação com Elasticsearch 8.13.4 e RabbitMQ reais via Docker.
-- **Relatório:** [docs/moises-ferreira.md](docs/moises-ferreira.md)
-
-#### Marcelo Akira Inuzuka — inicialização do repositório
-- `cbb584d` (25/11): primeiro commit, com o README de identificação do Grupo 2 e o `.gitignore` inicial.
-- **Relatório:** [docs/marcelo-akira-inuzuka.md](docs/marcelo-akira-inuzuka.md)
-
 ## Banco de dados SQLite
 
 O Git guarda a base de demonstração em `database/carga_inicial.sql.gz` (SQL compactado). O sistema nunca a altera: na primeira execução ela é restaurada em `database/db_relacional`, a cópia de trabalho (ignorada pelo Git, junto com os arquivos `-wal`, `-shm` e a pasta temporária `.restaurando_*`). Depois de rodar o sistema, o `git status` não deve mostrar alteração em `carga_inicial.sql.gz`. Conteúdo conferido na versão atual:
