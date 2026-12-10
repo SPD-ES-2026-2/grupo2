@@ -76,11 +76,6 @@ ORDENS_NOTA = (("padrao", "padrão (data e ID crescentes)"),
                ("id_recente", "ID mais recente"))
 
 
-CAMPOS_ITEM_DA_NOTA = (Campo("id_produto", "ID do produto", _id),
-                       Campo("quantidade", "Quantidade", _numero_em_texto),
-                       Campo("valor_unitario", "Valor unitário", _numero_em_texto))
-
-
 CADASTROS = {
     "participante": Cadastro(
         "Participantes",
@@ -110,13 +105,20 @@ CADASTROS = {
     ),
     "item_nota": Cadastro(
         "Itens de nota",
-        (Campo("id_nota", "ID da nota", _id), *CAMPOS_ITEM_DA_NOTA),
+        (Campo("id_nota", "ID da nota", _id), Campo("id_produto", "ID do produto", _id),
+         Campo("quantidade", "Quantidade", _numero_em_texto),
+         Campo("valor_unitario", "Valor unitário", _numero_em_texto)),
         (Campo("id_nota", "ID da nota", _id, opcional=True),
          Campo("id_produto", "ID do produto", _id, opcional=True)),
         "Confira os IDs da nota e do produto. Cada produto pode aparecer uma vez por nota.",
         (Campo("valor_total", "Valor total (calculado)", _numero),),
     ),
 }
+
+
+CAMPOS_ITEM_DA_NOTA = (Campo("id_produto", "ID do produto", _id),
+                       Campo("quantidade", "Quantidade", _numero_em_texto),
+                       Campo("valor_unitario", "Valor unitário", _numero_em_texto))
 
 
 @dataclass(frozen=True)
@@ -142,8 +144,7 @@ class ControladorPrincipal:
         filtros = filtros or {}
         parametros = {campo.nome: campo.ler(filtros.get(campo.nome, "")) for campo in cadastro.filtros}
         if cadastro.ordens:
-            if ordem is None:
-                ordem = self.ordem_padrao(entidade)
+            ordem = ordem or cadastro.ordens[0][0]
             if ordem not in {chave for chave, _ in cadastro.ordens}:
                 raise ErroDesktop("Ordem de exibição inválida.")
             parametros["ordem"] = ordem
@@ -199,16 +200,17 @@ class ControladorPrincipal:
         """Cria ou altera a nota COM os itens, em uma transação."""
         cadastro = CADASTROS["nota_fiscal"]
         valores = {campo.nome: campo.ler(dados.get(campo.nome, "")) for campo in cadastro.campos}
-        valores["itens"] = self.ler_itens(linhas_itens)
-        repositorio = REPOSITORIOS["nota_fiscal"]
+        itens = self.ler_itens(linhas_itens)
+        argumentos = dict(data_emissao=valores["data_emissao"], id_vendedor=valores["id_vendedor"],
+                          id_comprador=valores["id_comprador"], itens=itens)
         if chave is None:
-            return (executar(repositorio.criar, erro_integridade=cadastro.erro_integridade, **valores),)
-        if not executar(repositorio.atualizar, *chave, erro_integridade=cadastro.erro_integridade, **valores):
+            return (executar(orm.create_nota_fiscal, erro_integridade=cadastro.erro_integridade, **argumentos),)
+        if not executar(orm.update_nota_fiscal, *chave, erro_integridade=cadastro.erro_integridade, **argumentos):
             raise ErroDesktop("O registro não está mais disponível. Atualize a lista e tente novamente.")
         return chave
 
-    def obter_nota_com_itens(self, id_nota: int) -> dict | None:
-        return executar(orm.read_nota_fiscal_completa, id_nota)
+    def itens_da_nota(self, id_nota: int) -> list[dict]:
+        return executar(orm.read_itens_nota, id_nota, limit=10_000)
 
     def excluir(self, entidade: str, chave: tuple[int, ...]) -> None:
         excluiu = executar(

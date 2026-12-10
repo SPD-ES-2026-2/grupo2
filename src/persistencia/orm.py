@@ -21,6 +21,7 @@ Datas entram como 'AAAA-MM-DD' (str ou date) e saem como str.
 quantidade e valor_unitario são VARCHAR no banco: sempre str.
 """
 import re
+import sqlite3
 from contextlib import contextmanager
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -59,16 +60,15 @@ _fabricas: dict[str, sessionmaker] = {}
 
 
 def _fabrica_sessoes() -> sessionmaker:
-    caminho = str(DB_PATH)
-    if caminho == str(config.DB_LOCAL_PATH) and not config.DB_LOCAL_PATH.exists():
-        from src.integracao import controle     # evita criar um banco vazio no lugar da cópia
-
-        controle.preparar_banco(config.DB_LOCAL_PATH)
+    try:
+        caminho = str(config.exigir_banco_relacional(DB_PATH))
+    except FileNotFoundError as erro:      # nunca deixa o SQLite criar um banco vazio no lugar da cópia
+        raise sqlite3.OperationalError(str(erro)) from erro
     if caminho == str(models.DB_PATH):
         return models.SessionLocal
     if caminho not in _fabricas:
         motor = create_engine(f"sqlite:///{caminho}", poolclass=NullPool, future=True,
-                              connect_args={"timeout": 30})
+                              connect_args={"timeout": config.SQLITE_TIMEOUT_S})
         event.listen(motor, "connect", _ativar_chaves_estrangeiras)
         _fabricas[caminho] = sessionmaker(bind=motor, autoflush=False)
     return _fabricas[caminho]

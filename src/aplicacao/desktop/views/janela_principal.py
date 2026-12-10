@@ -3,12 +3,7 @@
 import tkinter as tk
 from tkinter import font, messagebox, ttk
 
-from src.aplicacao.desktop.controllers.controlador_principal import (
-    CADASTROS,
-    CAMPOS_ITEM_DA_NOTA,
-    ControladorPrincipal,
-    ErroDesktop,
-)
+from src.aplicacao.desktop.controllers.controlador_principal import CADASTROS, ControladorPrincipal, ErroDesktop
 
 
 class EditorCadastro(ttk.Labelframe):
@@ -78,90 +73,51 @@ class EditorNota(ttk.Labelframe):
             entrada.grid(row=2 * linha + 1, column=0, columnspan=3, sticky="ew", pady=(3, 8))
             self._entradas[campo.nome] = entrada
         base = 2 * len(cadastro.campos)
-        nomes = tuple(campo.nome for campo in CAMPOS_ITEM_DA_NOTA)
-        ttk.Label(self, text="Itens da nota").grid(row=base, column=0, columnspan=3, sticky="w")
-        self._tabela = ttk.Treeview(self, columns=nomes, show="headings", height=4, selectmode="browse")
-        for campo in CAMPOS_ITEM_DA_NOTA:
-            self._tabela.heading(campo.nome, text=campo.rotulo)
-            self._tabela.column(campo.nome, width=95, anchor="e")
+        ttk.Label(self, text="Itens (o total é calculado)").grid(row=base, column=0, columnspan=3, sticky="w")
+        self._tabela = ttk.Treeview(self, columns=("id_produto", "quantidade", "valor_unitario"),
+                                    show="headings", height=5, selectmode="browse")
+        for nome, rotulo in (("id_produto", "ID do produto"), ("quantidade", "Quantidade"),
+                             ("valor_unitario", "Valor unitário")):
+            self._tabela.heading(nome, text=rotulo)
+            self._tabela.column(nome, width=90, anchor="e")
         self._tabela.grid(row=base + 1, column=0, columnspan=3, sticky="ew", pady=(3, 6))
-        barra = ttk.Scrollbar(self, orient="vertical", command=self._tabela.yview)
-        barra.grid(row=base + 1, column=3, sticky="ns", pady=(3, 6))
-        self._tabela.configure(yscrollcommand=barra.set)
-        self._tabela.bind("<<TreeviewSelect>>", self._preencher_item)
         for item in itens:
-            self._tabela.insert("", "end", values=tuple(item[nome] for nome in nomes))
-        self._campos_item = {}
-        for coluna, campo in enumerate(CAMPOS_ITEM_DA_NOTA):
-            ttk.Label(self, text=campo.rotulo).grid(row=base + 2, column=coluna, sticky="w")
+            self._tabela.insert("", "end", values=(item["id_produto"], item["quantidade"], item["valor_unitario"]))
+        self._novo = {}
+        for coluna, nome in enumerate(("id_produto", "quantidade", "valor_unitario")):
             entrada = ttk.Entry(self, width=10)
-            entrada.grid(row=base + 3, column=coluna, sticky="ew", padx=(0, 4))
-            self._campos_item[campo.nome] = entrada
+            entrada.grid(row=base + 2, column=coluna, sticky="ew", padx=(0, 4))
+            self._novo[nome] = entrada
         botoes = ttk.Frame(self)
-        botoes.grid(row=base + 4, column=0, columnspan=4, sticky="w", pady=(6, 8))
-        ttk.Button(botoes, text="Adicionar item", command=self._gravar_item).pack(side="left", padx=(0, 8))
-        ttk.Button(botoes, text="Atualizar item", command=lambda: self._gravar_item(atualizar=True)).pack(
-            side="left", padx=(0, 8))
+        botoes.grid(row=base + 3, column=0, columnspan=3, sticky="w", pady=(6, 8))
+        ttk.Button(botoes, text="Adicionar item", command=self._adicionar).pack(side="left", padx=(0, 8))
         ttk.Button(botoes, text="Remover item", command=self._remover).pack(side="left")
         self._erro = tk.StringVar(master=self)
         ttk.Label(self, textvariable=self._erro, style="Erro.TLabel", wraplength=280).grid(
-            row=base + 5, column=0, columnspan=3, sticky="ew")
+            row=base + 4, column=0, columnspan=3, sticky="ew")
         acoes = ttk.Frame(self)
-        acoes.grid(row=base + 6, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        acoes.grid(row=base + 5, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Button(acoes, text="Salvar", command=self._enviar).pack(side="left", padx=(0, 8))
         ttk.Button(acoes, text="Cancelar", command=self._cancelar).pack(side="left")
 
-    def _valores_item(self, linha):
-        return tuple(map(str, self._tabela.item(linha, "values")))
-
-    def _preencher_item(self, _evento):
-        if selecao := self._tabela.selection():
-            for entrada, valor in zip(self._campos_item.values(), self._valores_item(selecao[0])):
-                entrada.delete(0, "end")
-                entrada.insert(0, valor)
-            self._erro.set("")
-
-    def _limpar_item(self):
-        self._tabela.selection_remove(*self._tabela.selection())
-        for entrada in self._campos_item.values():
-            entrada.delete(0, "end")
-        self._erro.set("")
-
-    def _gravar_item(self, *, atualizar=False):
-        selecao = self._tabela.selection()
-        if atualizar and not selecao:
-            self._erro.set("Selecione o item que deseja atualizar.")
-            return
-        valores = tuple(entrada.get().strip() for entrada in self._campos_item.values())
+    def _adicionar(self):
+        valores = [self._novo[n].get().strip() for n in ("id_produto", "quantidade", "valor_unitario")]
         if not all(valores):
             self._erro.set("Preencha o ID do produto, a quantidade e o valor unitário do item.")
             return
-        if atualizar:
-            self._tabela.item(selecao[0], values=valores)
-        else:
-            linha = self._tabela.insert("", "end", values=valores)
-            self._tabela.see(linha)
-        self._limpar_item()
+        self._tabela.insert("", "end", values=valores)
+        for entrada in self._novo.values():
+            entrada.delete(0, "end")
+        self._erro.set("")
 
     def _remover(self):
-        selecao = self._tabela.selection()
-        if not selecao:
-            return
-        if len(self._tabela.get_children()) == 1:
-            self._erro.set("A nota precisa de pelo menos um item. Adicione outro antes de remover este.")
-            return
-        self._tabela.delete(selecao[0])
-        self._limpar_item()
+        for linha in self._tabela.selection():
+            self._tabela.delete(linha)
 
     def _enviar(self):
-        valores = tuple(entrada.get().strip() for entrada in self._campos_item.values())
-        selecao = self._tabela.selection()
-        if any(valores) and (not selecao or valores != self._valores_item(selecao[0])):
-            self._erro.set("Adicione ou atualize o item digitado antes de salvar a nota.")
-            return
         dados = {nome: entrada.get() for nome, entrada in self._entradas.items()}
-        itens = [dict(zip(self._campos_item, self._valores_item(linha)))
-                 for linha in self._tabela.get_children()]
+        itens = [dict(zip(("id_produto", "quantidade", "valor_unitario"), map(str, self._tabela.item(l, "values"))))
+                 for l in self._tabela.get_children()]
         try:
             self._salvar(dados, itens)
         except ErroDesktop as erro:
@@ -178,7 +134,7 @@ class AbaCadastro(ttk.Frame):
         self._pagina = 0
         self._filtros_aplicados = {}
         self._ordens = self._cadastro.ordens
-        self._ordem = controlador.ordem_padrao(entidade)
+        self._ordem = self._ordens[0][0] if self._ordens else None
         self._texto_ordem = tk.StringVar(master=self)
         self._registros = {}
         self._editor = None
@@ -270,8 +226,9 @@ class AbaCadastro(ttk.Frame):
         if self._ver_itens is not None:
             self._ver_itens.state(["!disabled" if selecionado else "disabled"])
 
-    def _rotulo_ordem(self):
-        rotulo = dict(self._ordens)[self._ordem]
+    def _rotulo_ordem(self, ordem=None):
+        ordem = ordem or self._ordem
+        rotulo = dict(self._ordens)[ordem]
         return f"Ordem: {rotulo}"
 
     def _alternar_ordem(self):
@@ -341,7 +298,8 @@ class AbaCadastro(ttk.Frame):
             concluir(self._controlador.salvar_nota(dados, itens, chave))
 
         if self._entidade == "nota_fiscal":
-            self._editor = EditorNota(self, iniciais=iniciais, itens=iniciais.get("itens", []), editando=editando,
+            itens = self._controlador.itens_da_nota(chave[0]) if editando else []
+            self._editor = EditorNota(self, iniciais=iniciais, itens=itens, editando=editando,
                                       salvar=salvar_nota, cancelar=self._fechar_editor)
         else:
             self._editor = EditorCadastro(
@@ -362,11 +320,7 @@ class AbaCadastro(ttk.Frame):
         if selecionado is None or self._editor is not None:
             return
         try:
-            chave = self._chave(selecionado)
-            if self._entidade == "nota_fiscal":
-                registro = self._controlador.obter_nota_com_itens(chave[0])
-            else:
-                registro = self._controlador.obter(self._entidade, chave)
+            registro = self._controlador.obter(self._entidade, self._chave(selecionado))
         except ErroDesktop as erro:
             self._mensagem.set(str(erro))
             return
@@ -401,7 +355,6 @@ class AbaCadastro(ttk.Frame):
             ver_itens(registro["id_nota"])
 
     def filtrar_itens(self, id_nota):
-        self._filtros["id_produto"].delete(0, "end")
         entrada = self._filtros["id_nota"]
         entrada.delete(0, "end")
         entrada.insert(0, str(id_nota))

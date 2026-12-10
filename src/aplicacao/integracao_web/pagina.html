@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Integração contínua</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:32px auto;padding:0 16px;color:#1b2a41}
+.estado{padding:16px;border-radius:10px;font-size:1.2rem;font-weight:700;margin:16px 0}
+.ativa{background:#dff5e6;color:#14602e}.desativada{background:#eceff4;color:#44526a}
+.falha{background:#fde2df;color:#8b211a}.sincronizando{background:#fff3d6;color:#7a5200}
+button{height:40px;padding:0 18px;font-size:1rem;border-radius:8px;border:1px solid #8a97ad;background:#fff;cursor:pointer;margin-right:8px}
+button.principal{background:#1f5fbf;color:#fff;border-color:#1f5fbf}
+table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border-bottom:1px solid #dde3ec;padding:6px 8px;text-align:left}
+.ok{color:#14602e}.fora{color:#8b211a;font-weight:700}small{color:#5b6b85}
+</style></head><body>
+<h1>Integração contínua</h1>
+<p><a href="/">Início</a> · <a href="/crud">CRUD</a> · <a href="/busca">Busca</a></p>
+<div id="estado" class="estado">Carregando…</div>
+<p id="explica"></p>
+<p><button id="ativar" class="principal">Ativar</button><button id="desativar">Desativar</button>
+<button id="reenviar">Reenviar falhas</button></p>
+<h2>Componentes</h2><table id="comp"></table>
+<p>Notas pendentes de sincronização: <strong id="pend">0</strong></p>
+<h2>Falhas (fila de erros)</h2><table id="falhas"></table>
+<script>
+const $=s=>document.querySelector(s);
+const NOMES={sqlite:"SQLite",publicador:"Publicador",rabbitmq:"RabbitMQ",consumidor:"Consumidor",elasticsearch:"Elasticsearch"};
+const TEXTO={ativa:"Ativa",desativada:"Desativada",falha:"Em falha",sincronizando:"Sincronizando…"};
+const EXPLICA={ativa:"Tudo no ar. O /crud aceita escrita.",
+desativada:"Os bancos não se propagam. O /crud está somente leitura; o desktop continua gravando no SQLite. Ao ativar, o Elasticsearch é atualizado.",
+falha:"Algum componente está fora do ar. O /crud está somente leitura; a busca continua.",
+sincronizando:"Atualizando o Elasticsearch. O /crud libera a escrita ao terminar."};
+async function api(url,m){const r=await fetch(url,{method:m||"GET"});if(!r.ok)throw new Error(r.status);return r.json()}
+async function atualizar(){
+ try{const s=await api("/integracao/api/estado");
+  $("#estado").textContent=TEXTO[s.estado];$("#estado").className="estado "+s.estado;$("#explica").textContent=EXPLICA[s.estado];
+  $("#comp").replaceChildren(...Object.entries(s.componentes).map(([k,v])=>{const tr=document.createElement("tr");
+   tr.innerHTML=`<td>${NOMES[k]}</td><td class="${v?"ok":"fora"}">${v?"no ar":"fora do ar"}</td>`;return tr}));
+  $("#pend").textContent=s.pendencias;
+  $("#falhas").replaceChildren(...(s.falhas.length?s.falhas:[{}]).map(f=>{const tr=document.createElement("tr");
+   tr.innerHTML=f.id_nota?`<td>Nota ${f.id_nota}</td><td>${f.falhou_em}</td><td><small>${(f.erro||"").replace(/</g,"&lt;")}</small></td>`:"<td><small>Nenhuma falha.</small></td>";return tr}));
+  $("#ativar").disabled=s.estado!=="desativada";$("#desativar").disabled=s.estado==="desativada";
+  $("#reenviar").disabled=!s.falhas.length;
+ }catch(e){$("#estado").textContent="Servidor inacessível";$("#estado").className="estado falha"}}
+$("#ativar").onclick=async()=>{await api("/integracao/api/ativar","POST");atualizar()};
+$("#desativar").onclick=async()=>{if(confirm("Desativar a integração? O /crud ficará somente leitura."))await api("/integracao/api/desativar","POST");atualizar()};
+$("#reenviar").onclick=async()=>{await api("/integracao/api/reenviar-falhas","POST");atualizar()};
+atualizar();setInterval(atualizar,2000);
+</script></body></html>

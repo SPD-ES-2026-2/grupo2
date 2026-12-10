@@ -7,21 +7,15 @@ const LIMITE_ELASTIC = 10000;               // o Elasticsearch não pagina além
 const $ = (seletor, raiz = document) => raiz.querySelector(seletor);
 const $$ = (seletor, raiz = document) => [...raiz.querySelectorAll(seletor)];
 
-// [E2 T5.2 T5.3 · MAPA DESTE ARQUIVO] REF-A: crud_web/static/crud.js (853 linhas contra 789), crud.html e crud.css. As três peças mudam JUNTAS (cada id do HTML é usado aqui).
-// Resumo do que sai, entra e muda (cada ponto tem um comentário no lugar certo):
-//   SAI     origem (selo, coluna, filtro, indicadores), tipo de pessoa, valor total digitado, "Usar soma", resumo de soma do formulário.
-//   ENTRA   modo "informar ids" x "tudo do zero" (botão `btn-nova-zero`), campos de id de vendedor/comprador/produto com o nome ao lado, aviso de "já existe",
-//           bloqueio de escrita fora do estado `ativa`, aviso "sincronizando", vigia do estado da integração.
-//   MUDA    formulário de alteração lido de `/api/notas/{id}/edicao` (SQLite), erros 422 levados ao campo pelo `loc`.
-// Campos novos no `estado` (REF-A): `modoZero: false`, `escrita: false`. `idEmEdicao` passa a guardar o `id_nota` NUMÉRICO e `notaOriginal` deixa de existir.
 const estado = {
   offset: 0,
   limite: 20,
   total: 0,
   notas: [],
   carregando: false,
-  idEmEdicao: null,      // null = cadastro; string = _id da nota em edição
-  notaOriginal: null,    // preserva id_participante / id_produto da nota editada
+  idEmEdicao: null,      // null = cadastro; número = id_nota em alteração
+  modoZero: false,       // "tudo do zero": permite cadastrar participantes/produtos junto com a nota
+  escrita: false,        // integração ativa? (senão, somente leitura)
   idDetalhe: null,
   idParaExcluir: null,
 };
@@ -34,8 +28,6 @@ const decimalMoeda = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, 
 const formatarMoeda = (v) => (v === null || v === undefined || v === "" || isNaN(Number(v)) ? "—" : moeda.format(Number(v)));
 const formatarData = (d) => (d ? String(d).slice(0, 10).split("-").reverse().join("/") : "—");
 const arred2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
-// [E2 T5.2 RN20] REMOVER (`tipo_pessoa` não existe mais no documento nem no formulário).
-const tiposPessoa = { PF: "Pessoa física", PJ: "Pessoa jurídica" };
 
 function el(tag, props = {}, ...filhos) {
   const e = document.createElement(tag);
@@ -58,13 +50,6 @@ function icone(nome) {
   use.setAttribute("href", "#i-" + nome);
   svg.append(use);
   return svg;
-}
-
-// [E2 T5.2 RN17 RN20] REMOVER a função e todos os usos (`linhaNota`, `renderizarDetalhe`, `abrirFormulario`). Sem origem, toda nota nasce no SQLite. As classes `.selo-relacional/-elastico/-neutro` do CSS ficam sem uso.
-function seloOrigem(origem) {
-  if (origem === "relacional") return el("span", { class: "selo selo-relacional", text: "Relacional" });
-  if (origem === "elastico") return el("span", { class: "selo selo-elastico", text: "Elasticsearch" });
-  return el("span", { class: "selo selo-neutro", text: origem || "—" });
 }
 
 // ================================================================ API
@@ -127,27 +112,70 @@ function notificar(tipo, titulo, mensagem = "") {
   toast.addEventListener("mouseleave", () => { timer = setTimeout(fechar, 2500); });
 }
 
-// ================================================================ indicadores
-// [E2 T5.2 RN14 RN16] Os indicadores "Origem relacional" e "Criadas no Elasticsearch" saem. Entram "Integração" (estado) e "Pendentes de sincronização", lidos de `GET /integracao/api/estado`
-// (`{estado, componentes, pendencias, falhas}`), com `aplicarIntegracao(s)`: `estado.escrita = s.estado === "ativa"`, `document.body.dataset.escrita`, aviso `#aviso-integracao`.
-// Acrescente `vigiarIntegracao()` (setTimeout de 4 s) e chame-a no fim do arquivo. Elementos com classe `escrita` ficam desabilitados por CSS quando `body[data-escrita="0"]`.
+// ================================================================ indicadores e integração
+const TEXTO_INTEGRACAO = { ativa: "Ativa", desativada: "Desativada", falha: "Em falha", sincronizando: "Sincronizando" };
+const AVISO_INTEGRACAO = {
+  desativada: "A integração está desativada: o CRUD está somente leitura. Ative-a em /integracao.",
+  falha: "A integração está em falha (algum componente fora do ar): o CRUD está somente leitura.",
+  sincronizando: "Sincronizando os bancos: a escrita será liberada ao terminar.",
+};
+
 async function carregarIndicadores() {
-  const ids = ["#ind-total", "#ind-relacional", "#ind-elastico"];
-  ids.forEach((id) => $(id).classList.add("carregando-texto"));
-  const contar = (origem) => chamarApi(`${API}?limit=1${origem ? "&origem=" + origem : ""}`).then((r) => r.total);
+  const ids = ["#ind-total", "#ind-integracao", "#ind-pendencias"];
   try {
-    const [total, relacional, elastico] = await Promise.all([contar(), contar("relacional"), contar("elastico")]);
-    $("#ind-total").textContent = inteiro.format(total);
-    $("#ind-relacional").textContent = inteiro.format(relacional);
-    $("#ind-elastico").textContent = inteiro.format(elastico);
-    $("#ind-relacional-pct").textContent = total
-      ? `${decimal.format(arred2((relacional / total) * 100))}% do total, vindas do SQLite`
-      : "carregadas do SQLite";
+    const [lista, integracao] = await Promise.all([
+      chamarApi(`${API}?limit=1`),
+      fetch("/integracao/api/estado").then((r) => r.json()),
+    ]);
+    $("#ind-total").textContent = inteiro.format(lista.total);
+    aplicarIntegracao(integracao);
   } catch (_) {
     ids.forEach((id) => { $(id).textContent = "—"; });
-  } finally {
-    ids.forEach((id) => $(id).classList.remove("carregando-texto"));
   }
+}
+
+function aplicarIntegracao(s) {
+  estado.escrita = s.estado === "ativa";
+  document.body.dataset.escrita = estado.escrita ? "1" : "0";
+  $("#ind-integracao").textContent = TEXTO_INTEGRACAO[s.estado] || s.estado;
+  $("#ind-pendencias").textContent = inteiro.format(s.pendencias);
+  const aviso = $("#aviso-integracao");
+  aviso.hidden = estado.escrita;
+  aviso.textContent = AVISO_INTEGRACAO[s.estado] || "";
+}
+
+async function vigiarIntegracao() {
+  try { aplicarIntegracao(await (await fetch("/integracao/api/estado")).json()); } catch (_) { /* tenta de novo */ }
+  setTimeout(vigiarIntegracao, 4000);
+}
+
+function exigirEscrita() {
+  if (estado.escrita) return true;
+  notificar("erro", "Somente leitura", "A integração não está ativa. Veja a página /integracao.");
+  return false;
+}
+
+// Mostra "sincronizando" até a nota chegar ao Elasticsearch (ou falhar).
+async function acompanharSincronizacao(id) {
+  const aviso = $("#sync-status");
+  aviso.hidden = false;
+  aviso.textContent = `Sincronizando a nota ${id} com o Elasticsearch…`;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const { situacao } = await (await fetch(`${API}/${id}/situacao`)).json();
+      if (situacao === "sincronizada") {
+        aviso.hidden = true;
+        await Promise.all([carregarLista(), carregarIndicadores()]);
+        return;
+      }
+      if (situacao === "falha") {
+        aviso.textContent = `A nota ${id} foi salva, mas a sincronização falhou. Veja /integracao.`;
+        return;
+      }
+    } catch (_) { /* servidor ocupado: tenta de novo */ }
+  }
+  aviso.textContent = `A nota ${id} foi salva e ainda aguarda sincronização.`;
 }
 
 function atualizarIndicadorPagina() {
@@ -162,14 +190,11 @@ function atualizarIndicadorPagina() {
 }
 
 // ================================================================ READ (lista)
-// [E2 T5.2] Remover `origem: $("#f-origem").value`, o `change` do `#f-origem` (final do arquivo) e o texto "ou a origem selecionada" da mensagem de lista vazia.
-// A listagem continua vindo do Elasticsearch (GET /crud/api/notas) e o filtro de texto passa a achar também o id da nota (T5.3, ver odm._query_filtros).
 function lerFiltros() {
   return {
     texto: $("#f-texto").value.trim(),
     data_inicial: $("#f-data-ini").value,
     data_final: $("#f-data-fim").value,
-    origem: $("#f-origem").value,
   };
 }
 const haFiltros = () => Object.values(lerFiltros()).some(Boolean);
@@ -189,7 +214,7 @@ function mostrarCarregando(ativo) {
 }
 
 function renderizarEsqueleto() {
-  const larguras = ["50%", "70%", "85%", "85%", "40%", "70%", "60%", "60%"];
+  const larguras = ["50%", "70%", "85%", "85%", "40%", "70%", "60%"];
   const linhas = Array.from({ length: 6 }, () =>
     el("tr", { class: "linha-esqueleto" }, larguras.map((w) => el("td", {}, el("span", { class: "esqueleto", style: `width:${w}` })))));
   $("#tabela").replaceChildren(...linhas);
@@ -230,11 +255,11 @@ function renderizarLista() {
   const corpo = $("#tabela");
   if (!estado.notas.length) {
     const comFiltro = haFiltros();
-    corpo.replaceChildren(el("tr", {}, el("td", { class: "estado-vazio", colSpan: 8 },
+    corpo.replaceChildren(el("tr", {}, el("td", { class: "estado-vazio", colSpan: 7 },
       el("span", { class: "icone-grande" }, icone("vazio")),
       el("h3", { text: comFiltro ? "Nenhuma nota corresponde aos filtros" : "Nenhuma nota fiscal cadastrada" }),
       el("p", { text: comFiltro
-        ? "Revise os termos de busca, o período ou a origem selecionada e tente novamente."
+        ? "Revise os termos de busca, o período e tente novamente."
         : "Cadastre a primeira nota fiscal para começar a acompanhar as operações." }),
       el("div", { class: "botoes" },
         comFiltro ? el("button", { type: "button", class: "btn btn-secundario", text: "Limpar filtros", onclick: limparFiltros }) : null,
@@ -245,8 +270,6 @@ function renderizarLista() {
   corpo.replaceChildren(...estado.notas.map(linhaNota));
 }
 
-// [E2 T5.2 RN14] Remova a célula de origem (a tabela passa de 8 para 7 colunas: ajuste `colSpan: 8` em 2 lugares e o array `larguras` do esqueleto). Os botões Editar/Excluir ganham a classe `escrita`
-// e, no REF-A, um terceiro botão "Alterar tudo do zero" (`editarNota(id, true)`). `editarNota` e `pedirExclusao` começam com `if (!exigirEscrita()) return;`.
 function linhaNota(n) {
   const v = n.vendedor || {};
   const c = n.comprador || {};
@@ -258,11 +281,11 @@ function linhaNota(n) {
     el("td", { class: "td-comprador", "data-rotulo": "Comprador" }, pessoa(c)),
     el("td", { class: "num td-itens", "data-rotulo": "Itens", text: inteiro.format(qtdItens) }),
     el("td", { class: "num td-valor", "data-rotulo": "Valor total" }, el("span", { class: "valor", text: formatarMoeda(n.valor_total) })),
-    el("td", { class: "td-origem", "data-rotulo": "Origem" }, seloOrigem(n.origem)),
     el("td", { class: "td-acoes" }, el("div", { class: "acoes" },
       botaoAcao("ver", `Visualizar nota ${n._id}`, () => verNota(n._id)),
-      botaoAcao("editar", `Editar nota ${n._id}`, () => editarNota(n._id)),
-      botaoAcao("excluir", `Excluir nota ${n._id}`, () => pedirExclusao(n), "perigo"),
+      botaoAcao("editar", `Alterar nota ${n._id}`, () => editarNota(n._id), "escrita"),
+      botaoAcao("mais", `Alterar nota ${n._id} (tudo do zero)`, () => editarNota(n._id, true), "escrita"),
+      botaoAcao("excluir", `Excluir nota ${n._id}`, () => pedirExclusao(n), "perigo escrita"),
     )),
   );
 }
@@ -278,7 +301,7 @@ function botaoAcao(nomeIcone, rotulo, acao, classeExtra = "") {
 }
 
 function renderizarErroLista(erro) {
-  $("#tabela").replaceChildren(el("tr", {}, el("td", { class: "estado-vazio erro", colSpan: 8 },
+  $("#tabela").replaceChildren(el("tr", {}, el("td", { class: "estado-vazio erro", colSpan: 7 },
     el("span", { class: "icone-grande" }, icone("erro")),
     el("h3", { text: erro.status === 503 ? "Elasticsearch indisponível" : "Não foi possível carregar as notas" }),
     el("p", { text: erro.message }),
@@ -387,8 +410,6 @@ async function verNota(id) {
   }
 }
 
-// [E2 T5.2 RN20] Remover o chip "Origem" e a linha "Tipo:" do participante; trocar "Código no relacional" por "Id do participante". O detalhe vem do Elasticsearch (pode estar alguns segundos atrasado).
-// No rodapé do modal entra `btn-detalhe-editar-zero` (REF-A crud.html linha 319).
 function renderizarDetalhe(n) {
   $("#titulo-detalhe").textContent = `Nota fiscal ${n._id}`;
   $("#subtitulo-detalhe").textContent = `Emitida em ${formatarData(n.data_emissao)}`;
@@ -399,9 +420,8 @@ function renderizarDetalhe(n) {
     el("h3", {}, icone(nomeIcone), titulo),
     el("p", { text: p.nome || "—" }),
     el("small", { text: `Documento: ${p.documento || "não informado"}` }),
-    el("small", { text: `Tipo: ${tiposPessoa[p.tipo_pessoa] || "não informado"}` }),
     p.id_participante !== undefined && p.id_participante !== null
-      ? el("small", { text: `Código no relacional: ${p.id_participante}` }) : null);
+      ? el("small", { text: `Id do participante: ${p.id_participante}` }) : null);
 
   const tabelaItens = itens.length
     ? el("table", { class: "tabela" },
@@ -421,7 +441,6 @@ function renderizarDetalhe(n) {
     el("div", { class: "detalhe-cabecalho" },
       el("div", { class: "detalhe-chip destaque" }, el("span", { text: "Valor total" }), el("strong", { text: formatarMoeda(n.valor_total) })),
       el("div", { class: "detalhe-chip" }, el("span", { text: "Emissão" }), el("strong", { text: formatarData(n.data_emissao) })),
-      el("div", { class: "detalhe-chip" }, el("span", { text: "Origem" }), seloOrigem(n.origem)),
       el("div", { class: "detalhe-chip" }, el("span", { text: "Soma dos itens" }), el("strong", { text: formatarMoeda(somaItens) })),
     ),
     el("div", { class: "grade grade-2" }, cartao("Vendedor", "vendedor", n.vendedor), cartao("Comprador", "comprador", n.comprador)),
@@ -433,134 +452,162 @@ $("#btn-detalhe-editar").addEventListener("click", () => {
   fecharModal($("#modal-detalhe"));
   if (estado.idDetalhe) editarNota(estado.idDetalhe);
 });
+$("#btn-detalhe-editar-zero").addEventListener("click", () => {
+  fecharModal($("#modal-detalhe"));
+  if (estado.idDetalhe) editarNota(estado.idDetalhe, true);
+});
 
 // ================================================================ formulário (CREATE / UPDATE)
+// Modo padrão: o usuário informa ids existentes. Modo "tudo do zero": pode, em vez do id,
+// preencher os dados de um novo participante/produto. Com o id preenchido, os demais campos
+// ficam bloqueados. Os totais nunca aparecem aqui: são calculados pelo servidor.
+const PESSOAS = [["v", "vendedor"], ["c", "comprador"]];
+
+async function buscarJson(url) {
+  const r = await fetch(url);
+  const corpo = await r.json().catch(() => null);
+  return { ok: r.ok, corpo };
+}
+
+async function mostrarReferencia(alvo, url, formatar) {
+  alvo.className = "ref-nome";
+  alvo.textContent = "";
+  if (!url) return;
+  const { ok, corpo } = await buscarJson(url);
+  alvo.className = ok ? "ref-nome" : "ref-nome erro";
+  alvo.textContent = ok ? formatar(corpo) : ((corpo && corpo.detail) || "Não encontrado.");
+}
+
+function sincronizarPessoa(prefixo) {
+  const id = $(`#${prefixo}-id`).value.trim();
+  for (const campo of ["nome", "documento"]) {
+    const input = $(`#${prefixo}-${campo}`);
+    input.disabled = id !== "";
+    if (id !== "") input.value = "";
+  }
+  $(`#${prefixo}-parecidos`).hidden = true;
+  mostrarReferencia($(`#${prefixo}-ref`), id ? `/crud/api/participantes/${encodeURIComponent(id)}` : null,
+    (p) => `${p.nome} (${p.documento})`);
+}
+
+async function avisarParecidosPessoa(prefixo) {
+  const documento = $(`#${prefixo}-documento`).value.trim();
+  const caixa = $(`#${prefixo}-parecidos`);
+  caixa.hidden = true;
+  if (!documento) return;
+  const { ok, corpo } = await buscarJson(`/crud/api/participantes/parecidos?documento=${encodeURIComponent(documento)}`);
+  if (!ok || !corpo.parecidos.length) return;
+  caixa.replaceChildren(...corpo.parecidos.flatMap((p) => [
+    el("span", { text: `Já existe: ${p.id_participante} · ${p.nome}` }),
+    el("button", { type: "button", class: "btn btn-secundario btn-pequeno", text: "Usar este id",
+                   onclick: () => { $(`#${prefixo}-id`).value = p.id_participante; sincronizarPessoa(prefixo); } }),
+  ]));
+  caixa.hidden = false;
+}
+
 let contadorItens = 0;
 
-// [E2 T5.2 RN02 RN03 RN08 RN09 · REF-A crud.js linhas 422 a 580] Cada linha de item passa a ter: Id do produto (+ nome ao lado, via GET /crud/api/produtos/{id}), Quantidade, Valor unitário
-// e, SÓ no modo "do zero", Nome/GTIN/Unidade (que ficam desabilitados e limpos enquanto houver id; aviso de GTIN parecido com botão "Usar este id").
-// NENHUM campo de total aparece (nem por item nem da nota): some `totalDaLinha`, `atualizarResumo`, `atualizarItens` e o botão `#btn-somar` junto com `#n-valor`, `#aviso-total`, `#r-soma`.
-// Quantidade e valor unitário em `<input type="number" step="any">` (não `0.01`: 10,555 é válido). A classe das linhas muda de `.item` para `.linha-item` em TODO o arquivo.
-function campoItem(classe, rotulo, input, idErro) {
-  return el("div", { class: `campo ${classe}` },
-    el("label", { for: input.id, text: rotulo }), input, el("p", { class: "erro-campo", id: idErro }));
+function campoItem(rotulo, input, idErro) {
+  return el("div", { class: "campo" }, el("label", { for: input.id, text: rotulo }), input,
+    el("p", { class: "erro-campo", id: idErro }));
 }
 
 function adicionarItem(item = {}, focar = false) {
   const n = ++contadorItens;
   const criar = (nome, props) => el("input", { id: `item-${n}-${nome}`, name: nome, "aria-describedby": `erro-item-${n}-${nome}`, ...props });
-  const entradas = {
-    nome_produto: criar("nome_produto", { type: "text", maxLength: 100, autocomplete: "off", placeholder: "Descrição do produto" }),
-    gtin: criar("gtin", { type: "text", maxLength: 20, autocomplete: "off", inputMode: "numeric", placeholder: "Opcional" }),
-    unidade: criar("unidade", { type: "text", maxLength: 20, autocomplete: "off", placeholder: "UN, KG…" }),
+  const e = {
+    id_produto: criar("id_produto", { type: "number", min: "1", step: "1", inputMode: "numeric" }),
     quantidade: criar("quantidade", { type: "number", min: "0", step: "any", inputMode: "decimal" }),
-    valor_unitario: criar("valor_unitario", { type: "number", min: "0", step: "0.01", inputMode: "decimal" }),
-    valor_total: criar("valor_total", { type: "number", min: "0", step: "0.01", inputMode: "decimal", placeholder: "Automático" }),
+    valor_unitario: criar("valor_unitario", { type: "number", min: "0", step: "any", inputMode: "decimal" }),
+    nome_produto: criar("nome_produto", { type: "text", maxLength: 100, autocomplete: "off" }),
+    gtin: criar("gtin", { type: "text", maxLength: 20, autocomplete: "off", inputMode: "numeric" }),
+    unidade: criar("unidade", { type: "text", maxLength: 20, autocomplete: "off", placeholder: "UN, KG…" }),
   };
-  for (const [nome, input] of Object.entries(entradas)) {
-    const valor = item[nome];
-    input.value = valor === null || valor === undefined ? "" : valor;
+  for (const nome of ["id_produto", "quantidade", "valor_unitario"]) {
+    const v = item[nome]; e[nome].value = v === null || v === undefined ? "" : v;
   }
-  const linha = el("div", { class: "item" },
-    el("span", { class: "item-numero", "aria-hidden": "true" }),
-    campoItem("campo-produto", "Produto", entradas.nome_produto, `erro-item-${n}-nome_produto`),
-    campoItem("campo-gtin", "GTIN", entradas.gtin, `erro-item-${n}-gtin`),
-    campoItem("campo-unidade", "Unidade *", entradas.unidade, `erro-item-${n}-unidade`),
-    campoItem("campo-qtd", "Quantidade *", entradas.quantidade, `erro-item-${n}-quantidade`),
-    campoItem("campo-unit", "Valor unitário *", entradas.valor_unitario, `erro-item-${n}-valor_unitario`),
-    campoItem("campo-total", "Total do item", entradas.valor_total, `erro-item-${n}-valor_total`),
-    el("button", { type: "button", class: "btn-icone perigo", title: "Remover produto", "aria-label": "Remover produto",
-                   onclick: () => { linha.remove(); atualizarItens(); } }, icone("excluir")),
+  const ref = el("p", { class: "ref-nome" });
+  const parecidos = el("div", { class: "parecidos", hidden: true });
+  const linha = el("div", { class: "linha-item" },
+    el("div", { class: "campo" }, el("label", { for: e.id_produto.id, text: "Id do produto" }), e.id_produto,
+      el("p", { class: "erro-campo", id: `erro-item-${n}-id_produto` }), ref),
+    campoItem("Quantidade *", e.quantidade, `erro-item-${n}-quantidade`),
+    campoItem("Valor unitário *", e.valor_unitario, `erro-item-${n}-valor_unitario`),
+    el("button", { type: "button", class: "btn-icone perigo", title: "Remover item", "aria-label": "Remover item",
+                   onclick: () => linha.remove() }, icone("excluir")),
+    el("div", { class: "so-zero" },
+      campoItem("Nome do produto", e.nome_produto, `erro-item-${n}-nome_produto`),
+      campoItem("GTIN (opcional)", e.gtin, `erro-item-${n}-gtin`),
+      campoItem("Unidade", e.unidade, `erro-item-${n}-unidade`),
+      parecidos),
   );
-  linha.idProduto = item.id_produto ?? null;   // guarda o valor original (inteiro no relacional)
-  linha.addEventListener("input", (e) => { limparErro(e.target); atualizarResumo(); });
-  $("#itens").append(linha);
-  atualizarItens();
-  if (focar) entradas.nome_produto.focus();
-}
-
-function atualizarItens() {
-  const linhas = $$("#itens .item");
-  linhas.forEach((linha, i) => {
-    $(".item-numero", linha).textContent = i + 1;
-    $(".btn-icone", linha).setAttribute("aria-label", `Remover produto ${i + 1}`);
+  const sincronizar = () => {
+    const id = e.id_produto.value.trim();
+    for (const nome of ["nome_produto", "gtin", "unidade"]) {
+      e[nome].disabled = id !== "";
+      if (id !== "") e[nome].value = "";
+    }
+    parecidos.hidden = true;
+    mostrarReferencia(ref, id ? `/crud/api/produtos/${encodeURIComponent(id)}` : null,
+      (p) => `${p.nome_produto} (${p.unidade})`);
+  };
+  e.id_produto.addEventListener("input", sincronizar);
+  e.gtin.addEventListener("change", async () => {
+    parecidos.hidden = true;
+    const gtin = e.gtin.value.trim();
+    if (!gtin) return;
+    const { ok, corpo } = await buscarJson(`/crud/api/produtos/parecidos?gtin=${encodeURIComponent(gtin)}`);
+    if (!ok || !corpo.parecidos.length) return;
+    parecidos.replaceChildren(...corpo.parecidos.flatMap((p) => [
+      el("span", { text: `Já existe: ${p.id_produto} · ${p.nome_produto}` }),
+      el("button", { type: "button", class: "btn btn-secundario btn-pequeno", text: "Usar este id",
+                     onclick: () => { e.id_produto.value = p.id_produto; sincronizar(); } }),
+    ]));
+    parecidos.hidden = false;
   });
-  $("#itens-vazio").hidden = linhas.length > 0;
-  atualizarResumo();
+  linha.addEventListener("input", (ev) => limparErro(ev.target));
+  $("#itens").append(linha);
+  if (item.id_produto) sincronizar();
+  if (focar) e.id_produto.focus();
 }
 
-function totalDaLinha(linha) {
-  const v = (nome) => $(`[name="${nome}"]`, linha).value;
-  if (v("valor_total") !== "") return Number(v("valor_total")) || 0;
-  return arred2((Number(v("quantidade")) || 0) * (Number(v("valor_unitario")) || 0));
-}
-
-function atualizarResumo() {
-  const linhas = $$("#itens .item");
-  let soma = 0;
-  for (const linha of linhas) {
-    const total = totalDaLinha(linha);
-    soma += total;
-    const campoTotal = $('[name="valor_total"]', linha);
-    campoTotal.placeholder = total ? decimalMoeda.format(total) : "Automático";   // valor calculado como dica
-  }
-  soma = arred2(soma);
-  $("#r-qtd-itens").textContent = inteiro.format(linhas.length);
-  $("#r-soma").textContent = formatarMoeda(soma);
-  const aviso = $("#aviso-total");
-  const informado = $("#n-valor").value;
-  const diverge = linhas.length && informado !== "" && Math.abs(Number(informado) - soma) >= 0.005;
-  aviso.hidden = !diverge;
-  aviso.textContent = diverge
-    ? `O valor informado difere da soma dos itens (${formatarMoeda(soma)}) em ${formatarMoeda(Math.abs(Number(informado) - soma))}.`
-    : "";
-  return soma;
-}
-
-// [E2 T5.2 RN02] Nova assinatura `abrirFormulario(nota = null, zero = false)`. `nota` vem do `/edicao` (SQLite) com `vendedor.id_participante`/`comprador.id_participante` e itens com `id_produto`.
-// No modo padrão só ids (os campos de nome/documento ficam ocultos: `form.classList.toggle("modo-zero", zero)`); no modo zero, id OU dados. Ao abrir, chame `sincronizarPessoa` para mostrar o nome do id já preenchido.
-function abrirFormulario(nota = null) {
-  estado.idEmEdicao = nota ? nota._id : null;
-  estado.notaOriginal = nota;
+function abrirFormulario(nota = null, zero = false) {
+  estado.idEmEdicao = nota ? nota.id_nota : null;
+  estado.modoZero = zero;
   const form = $("#form-nota");
   form.reset();
+  form.classList.toggle("modo-zero", zero);
   limparErros();
   $("#itens").replaceChildren();
   contadorItens = 0;
 
-  $("#titulo-form").textContent = nota ? `Editar nota fiscal ${nota._id}` : "Nova nota fiscal";
-  $("#subtitulo-form").textContent = nota
-    ? "Altere os dados necessários. Os itens informados substituem os atuais."
-    : "Preencha os dados abaixo. Campos com * são obrigatórios.";
-  $("#n-id").textContent = nota ? nota._id : "Gerado automaticamente";
-  $("#n-origem").replaceChildren(seloOrigem(nota ? nota.origem : "elastico"));
+  const rotuloModo = zero ? " (tudo do zero)" : "";
+  $("#titulo-form").textContent = nota ? `Alterar nota fiscal ${nota.id_nota}${rotuloModo}` : `Nova nota fiscal${rotuloModo}`;
+  $("#subtitulo-form").textContent = zero
+    ? "Informe o id de um cadastro existente OU preencha os dados de um novo. Com o id preenchido, os demais campos ficam bloqueados."
+    : "Informe os ids de participantes e produtos já cadastrados.";
+  $("#n-id").textContent = nota ? nota.id_nota : "Gerado automaticamente";
   $("#btn-salvar .rotulo-btn").textContent = nota ? "Salvar alterações" : "Cadastrar nota fiscal";
 
   if (nota) {
     $("#n-data").value = nota.data_emissao ? String(nota.data_emissao).slice(0, 10) : "";
-    $("#n-valor").value = nota.valor_total ?? "";
-    for (const [prefixo, papel] of [["v", "vendedor"], ["c", "comprador"]]) {
-      const p = nota[papel] || {};
-      $(`#${prefixo}-nome`).value = p.nome || "";
-      $(`#${prefixo}-documento`).value = p.documento || "";
-      $(`#${prefixo}-tipo`).value = p.tipo_pessoa || "";
-    }
+    for (const [prefixo, papel] of PESSOAS) $(`#${prefixo}-id`).value = (nota[papel] || {}).id_participante ?? "";
     (nota.itens || []).forEach((item) => adicionarItem(item));
   } else {
     adicionarItem();
   }
-  atualizarItens();
+  for (const [prefixo] of PESSOAS) sincronizarPessoa(prefixo);
   abrirModal($("#modal-form"));
   $(".modal-corpo", $("#modal-form")).scrollTop = 0;
   $("#n-data").focus();
 }
 
-// [E2 T5.2 RN14] Trocar a URL para `${API}/${encodeURIComponent(id)}/edicao`. Ler do Elasticsearch aqui faria o usuário editar uma versão que pode estar atrasada em relação ao SQLite.
-async function editarNota(id) {
+async function editarNota(id, zero = false) {
+  if (!exigirEscrita()) return;
   try {
-    abrirFormulario(await chamarApi(`${API}/${encodeURIComponent(id)}`));
+    abrirFormulario(await chamarApi(`${API}/${encodeURIComponent(id)}/edicao`), zero);
   } catch (erro) {
-    notificar("erro", "Não foi possível carregar a nota para edição", erro.message);
+    notificar("erro", "Não foi possível carregar a nota para alteração", erro.message);
     if (erro.status === 404) carregarLista();
   }
 }
@@ -589,39 +636,43 @@ function limparErros() {
   $("#alerta-form").hidden = true;
 }
 
-// Mesmas regras do modelo pydantic da API, para o usuário ver o erro antes de enviar.
-// [E2 T5.2 CA01 CA02 CA07] Regras do cliente (o servidor repete todas): data; vendedor e comprador (id válido > 0, OU, no modo zero, nome + documento); pelo menos 1 item; por item id_produto (ou, no modo zero,
-// nome + unidade), quantidade > 0 e valor unitário >= 0. NÃO valide total. Se não houver item, `erros.push(null)` e a mensagem "A nota precisa de pelo menos um item." (não há campo para focar).
 function validarFormulario() {
   limparErros();
   const erros = [];
   const exigir = (input, condicao, mensagem) => { if (!condicao) { marcarErro(input, mensagem); erros.push(input); } };
   const vazio = (input) => input.value.trim() === "";
   const numero = (input) => (input.value === "" ? NaN : Number(input.value));
+  const zero = estado.modoZero;
 
   exigir($("#n-data"), !vazio($("#n-data")), "Informe a data de emissão.");
-  const valor = numero($("#n-valor"));
-  exigir($("#n-valor"), !isNaN(valor), "Informe o valor total da nota.");
-  if (!isNaN(valor)) exigir($("#n-valor"), valor >= 0, "O valor total não pode ser negativo.");
-
-  for (const [prefixo, papel] of [["v", "vendedor"], ["c", "comprador"]]) {
-    exigir($(`#${prefixo}-nome`), !vazio($(`#${prefixo}-nome`)), `Informe o nome do ${papel}.`);
-    exigir($(`#${prefixo}-documento`), !vazio($(`#${prefixo}-documento`)), `Informe o CPF ou CNPJ do ${papel}.`);
+  for (const [prefixo, papel] of PESSOAS) {
+    const id = $(`#${prefixo}-id`);
+    if (!vazio(id)) { exigir(id, Number(id.value) > 0 && Number.isInteger(Number(id.value)), "Id inválido."); continue; }
+    if (!zero) { exigir(id, false, `Informe o id do ${papel}.`); continue; }
+    exigir($(`#${prefixo}-nome`), !vazio($(`#${prefixo}-nome`)), `Informe o id ou o nome do ${papel}.`);
+    exigir($(`#${prefixo}-documento`), !vazio($(`#${prefixo}-documento`)), `Informe o id ou o documento do ${papel}.`);
   }
-
-  for (const linha of $$("#itens .item")) {
+  const linhas = $$("#itens .linha-item");
+  if (!linhas.length) erros.push(null);
+  for (const linha of linhas) {
     const campo = (nome) => $(`[name="${nome}"]`, linha);
-    exigir(campo("unidade"), !vazio(campo("unidade")), "Informe a unidade.");
+    if (vazio(campo("id_produto"))) {
+      if (!zero) exigir(campo("id_produto"), false, "Informe o id do produto.");
+      else {
+        exigir(campo("nome_produto"), !vazio(campo("nome_produto")), "Informe o id ou o nome do produto.");
+        exigir(campo("unidade"), !vazio(campo("unidade")), "Informe a unidade.");
+      }
+    }
     const qtd = numero(campo("quantidade"));
     exigir(campo("quantidade"), !isNaN(qtd) && qtd > 0, isNaN(qtd) ? "Informe a quantidade." : "Deve ser maior que zero.");
     const unit = numero(campo("valor_unitario"));
     exigir(campo("valor_unitario"), !isNaN(unit) && unit >= 0, isNaN(unit) ? "Informe o valor unitário." : "Não pode ser negativo.");
-    const tot = numero(campo("valor_total"));
-    if (campo("valor_total").value !== "") exigir(campo("valor_total"), tot >= 0, "Não pode ser negativo.");
   }
   if (erros.length) {
-    mostrarAlertaForm(erros.length === 1 ? "Corrija o campo destacado." : `Corrija os ${erros.length} campos destacados.`);
-    erros[0].focus();
+    const alvo = erros.filter(Boolean);
+    mostrarAlertaForm(!linhas.length ? "A nota precisa de pelo menos um item."
+      : alvo.length === 1 ? "Corrija o campo destacado." : `Corrija os ${alvo.length} campos destacados.`);
+    if (alvo[0]) alvo[0].focus();
   }
   return erros.length === 0;
 }
@@ -632,39 +683,36 @@ function mostrarAlertaForm(texto) {
   alerta.hidden = false;
 }
 
-// Erros 422 do pydantic trazem "loc" (ex.: ["body","itens",0,"quantidade"]): leva cada erro ao campo.
-// [E2 T5.2 CA02] `camposNota` perde `valor_total`; `camposPessoa` perde `tipo_pessoa`. `campoDoErro(loc)` passa a tratar: `loc[0]` = "vendedor"/"comprador" (campo `id` se `loc[1]` não for nome/documento),
-// `loc[0] === "itens"` com `loc[1]` = posição da linha e o último elemento do `loc` = nome do campo (`id_produto` quando for "produto"/"itens"). Mapa de mensagens: acrescente `too_short` (sem item),
-// `int_parsing`, e `extra_forbidden` = "os totais são calculados pelo sistema"; apague `float_*` e `literal_error`.
-const camposNota = { data_emissao: "#n-data", valor_total: "#n-valor" };
-const camposPessoa = { nome: "nome", documento: "documento", tipo_pessoa: "tipo" };
-
 function traduzirErro(e) {
   const mapa = {
     missing: "Campo obrigatório.",
     string_too_short: "Campo obrigatório.",
     string_too_long: "Texto maior que o permitido.",
+    too_short: "A nota precisa de pelo menos um item.",
     greater_than: "Deve ser maior que zero.",
     greater_than_equal: "Não pode ser negativo.",
     date_from_datetime_parsing: "Data inválida.",
     date_parsing: "Data inválida.",
     date_type: "Data inválida.",
-    float_parsing: "Número inválido.",
-    float_type: "Número inválido.",
-    extra_forbidden: "Campo não permitido.",
-    literal_error: "Valor não permitido.",
+    int_parsing: "Número inteiro inválido.",
+    extra_forbidden: "Campo não permitido (os totais são calculados pelo sistema).",
   };
-  return mapa[e.type] || e.msg || "Valor inválido.";
+  return mapa[e.type] || (e.msg || "Valor inválido.").replace(/^Value error, /, "");
 }
 
 function campoDoErro(loc) {
   const caminho = (loc || []).filter((p) => p !== "body");
-  if (caminho.length === 1 && camposNota[caminho[0]]) return $(camposNota[caminho[0]]);
-  if ((caminho[0] === "vendedor" || caminho[0] === "comprador") && camposPessoa[caminho[1]])
-    return $(`#${caminho[0][0]}-${camposPessoa[caminho[1]]}`);
+  if (caminho[0] === "data_emissao") return $("#n-data");
+  const pessoa = PESSOAS.find(([, papel]) => papel === caminho[0]);
+  if (pessoa) {
+    const alvo = { nome: "nome", documento: "documento" }[caminho[1]] || "id";
+    return $(`#${pessoa[0]}-${alvo}`);
+  }
   if (caminho[0] === "itens" && Number.isInteger(caminho[1])) {
-    const linha = $$("#itens .item")[caminho[1]];
-    return linha ? $(`[name="${caminho[2]}"]`, linha) : null;
+    const linha = $$("#itens .linha-item")[caminho[1]];
+    const ultimo = caminho[caminho.length - 1];
+    const nome = typeof ultimo === "string" && ultimo !== "produto" && ultimo !== "itens" ? ultimo : "id_produto";
+    return linha ? $(`[name="${nome}"]`, linha) : null;
   }
   return null;
 }
@@ -683,61 +731,42 @@ function mostrarErrosServidor(erro) {
 }
 
 // ---------------------------------------------------------------- envio
-const valorOuNulo = (v) => (v === "" ? null : v);
-const numeroOuNulo = (v) => (v === "" ? null : Number(v));
-
-// [E2 T5.2 RN02 RN09] Troque por `lerPessoa(prefixo)`: com id preenchido envia SÓ `{id_participante: Number(id)}`; senão `{nome, documento}`. O item envia `{id_produto: Number, quantidade, valor_unitario}` (texto)
-// ou `{produto: {nome_produto, gtin|null, unidade}, quantidade, valor_unitario}`. O corpo NÃO leva `valor_total`, `tipo_pessoa` nem `origem`: a API recusa campos extras (422).
-function lerParticipante(prefixo, papel) {
-  const original = (estado.notaOriginal && estado.notaOriginal[papel]) || {};
-  return {
-    id_participante: original.id_participante ?? null,   // mantém o vínculo com o relacional
-    nome: $(`#${prefixo}-nome`).value.trim(),
-    documento: $(`#${prefixo}-documento`).value.trim(),
-    tipo_pessoa: valorOuNulo($(`#${prefixo}-tipo`).value),
-  };
+function lerPessoa(prefixo) {
+  const id = $(`#${prefixo}-id`).value.trim();
+  if (id) return { id_participante: Number(id) };
+  return { nome: $(`#${prefixo}-nome`).value.trim(), documento: $(`#${prefixo}-documento`).value.trim() };
 }
 
 function lerFormulario() {
-  const itens = $$("#itens .item").map((linha) => {
+  const itens = $$("#itens .linha-item").map((linha) => {
     const v = (nome) => $(`[name="${nome}"]`, linha).value.trim();
-    return {
-      id_produto: linha.idProduto,
-      nome_produto: valorOuNulo(v("nome_produto")),
-      gtin: valorOuNulo(v("gtin")),
-      unidade: v("unidade"),
-      quantidade: numeroOuNulo(v("quantidade")),
-      valor_unitario: numeroOuNulo(v("valor_unitario")),
-      valor_total: numeroOuNulo(v("valor_total")),
-    };
+    const base = { quantidade: v("quantidade"), valor_unitario: v("valor_unitario") };
+    if (v("id_produto")) return { id_produto: Number(v("id_produto")), ...base };
+    return { produto: { nome_produto: v("nome_produto"), gtin: v("gtin") || null, unidade: v("unidade") }, ...base };
   });
   return {
-    data_emissao: valorOuNulo($("#n-data").value),
-    valor_total: numeroOuNulo($("#n-valor").value),
-    vendedor: lerParticipante("v", "vendedor"),
-    comprador: lerParticipante("c", "comprador"),
+    data_emissao: $("#n-data").value,
+    vendedor: lerPessoa("v"),
+    comprador: lerPessoa("c"),
     itens,
   };
 }
 
-// [E2 T5.2 RN14 RN15] Depois do 201/200: `notificar` e `acompanharSincronizacao(resposta.id_nota)`, que faz polling de `GET /crud/api/notas/{id}/situacao` a cada ~1,5 s (máx. 40 vezes), mostra
-// "Sincronizando…" em `#sync-status` e, ao ver `sincronizada`, recarrega lista e indicadores; em `falha` avisa para ver /integracao. A nota aparece na lista (que vem do Elasticsearch)
-// só depois da sincronização: NÃO insira a linha na tabela por conta própria. `if (!exigirEscrita() || !validarFormulario()) return;`. O mesmo polling vale para a exclusão.
 async function salvar(evento) {
   evento.preventDefault();
-  if (!validarFormulario()) return;
+  if (!exigirEscrita() || !validarFormulario()) return;
   const botao = $("#btn-salvar");
   definirOcupado(botao, true);
   const editando = estado.idEmEdicao;
   try {
     const nota = lerFormulario();
     const resposta = editando
-      ? await chamarApi(`${API}/${encodeURIComponent(editando)}`, { method: "PUT", body: JSON.stringify(nota) })
+      ? await chamarApi(`${API}/${editando}`, { method: "PUT", body: JSON.stringify(nota) })
       : await chamarApi(API, { method: "POST", body: JSON.stringify(nota) });
     fecharModal($("#modal-form"));
     if (!editando) estado.offset = 0;
-    notificar("sucesso", resposta.mensagem, `Nota ${resposta._id}`);
-    await Promise.all([carregarLista(), carregarIndicadores()]);
+    notificar("sucesso", resposta.mensagem, `Nota ${resposta.id_nota}. Sincronizando com o Elasticsearch…`);
+    acompanharSincronizacao(resposta.id_nota);
   } catch (erro) {
     if (erro.status === 422) mostrarErrosServidor(erro);
     else if (erro.status === 404) {
@@ -755,11 +784,12 @@ async function salvar(evento) {
 
 // ================================================================ DELETE
 function pedirExclusao(nota) {
+  if (!exigirEscrita()) return;
   estado.idParaExcluir = nota._id;
   const texto = $("#texto-excluir");
   texto.replaceChildren("A nota ", el("strong", { text: nota._id }),
     ` de ${formatarData(nota.data_emissao)}, emitida por `, el("strong", { text: (nota.vendedor || {}).nome || "—" }),
-    ", no valor de ", el("strong", { text: formatarMoeda(nota.valor_total) }), ", será removida do Elasticsearch.");
+    ", no valor de ", el("strong", { text: formatarMoeda(nota.valor_total) }), ", será excluída do banco relacional, com seus itens, e depois do Elasticsearch.");
   abrirModal($("#modal-excluir"));
 }
 
@@ -772,8 +802,8 @@ async function confirmarExclusao() {
     const resposta = await chamarApi(`${API}/${encodeURIComponent(id)}`, { method: "DELETE" });
     fecharModal($("#modal-excluir"));
     if (estado.notas.length === 1 && estado.offset > 0) estado.offset = Math.max(0, estado.offset - estado.limite);
-    notificar("sucesso", resposta.mensagem, `Nota ${id}`);
-    await Promise.all([carregarLista(), carregarIndicadores()]);
+    notificar("sucesso", resposta.mensagem, `Nota ${id}. Sincronizando com o Elasticsearch…`);
+    acompanharSincronizacao(id);
   } catch (erro) {
     fecharModal($("#modal-excluir"));
     notificar("erro", "Não foi possível excluir a nota", erro.message);
@@ -798,21 +828,19 @@ $("#form-filtros").addEventListener("submit", (e) => { e.preventDefault(); estad
 $("#btn-limpar").addEventListener("click", limparFiltros);
 $("#f-data-ini").addEventListener("change", validarFiltros);
 $("#f-data-fim").addEventListener("change", validarFiltros);
-$("#f-origem").addEventListener("change", () => { estado.offset = 0; carregarLista(); });
 $("#por-pagina").addEventListener("change", (e) => { estado.limite = Number(e.target.value); estado.offset = 0; carregarLista(); });
 $("#btn-recarregar").addEventListener("click", () => { carregarLista(); carregarIndicadores(); });
-$("#btn-nova").addEventListener("click", () => abrirFormulario());
+$("#btn-nova").addEventListener("click", () => { if (exigirEscrita()) abrirFormulario(null, false); });
+$("#btn-nova-zero").addEventListener("click", () => { if (exigirEscrita()) abrirFormulario(null, true); });
 $("#btn-add-item").addEventListener("click", () => adicionarItem({}, true));
-$("#btn-somar").addEventListener("click", () => {
-  $("#n-valor").value = atualizarResumo().toFixed(2);
-  limparErro($("#n-valor"));
-  atualizarResumo();
-});
 $("#form-nota").addEventListener("input", (e) => {
-  if (e.target.closest(".item")) return;           // itens tratam o próprio evento
+  if (e.target.closest(".linha-item")) return;     // itens tratam o próprio evento
   limparErro(e.target);
-  if (e.target.id === "n-valor") atualizarResumo();
 });
+for (const [prefixo] of PESSOAS) {
+  $(`#${prefixo}-id`).addEventListener("input", () => sincronizarPessoa(prefixo));
+  $(`#${prefixo}-documento`).addEventListener("change", () => avisarParecidosPessoa(prefixo));
+}
 $("#form-nota").addEventListener("submit", salvar);
 $("#btn-confirmar-exclusao").addEventListener("click", confirmarExclusao);
 $("#btn-menu").addEventListener("click", () => alternarMenu(!$("#lateral").classList.contains("aberta")));
@@ -822,3 +850,4 @@ window.matchMedia("(min-width: 1201px)").addEventListener("change", (m) => { if 
 
 carregarLista();
 carregarIndicadores();
+vigiarIntegracao();
