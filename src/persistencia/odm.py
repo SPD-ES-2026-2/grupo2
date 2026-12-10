@@ -8,7 +8,7 @@ Camada de persistência orientada a documentos (Elasticsearch).
 Estrutura do documento (1 documento = 1 nota fiscal; _id = id_nota como string):
 
     notas_fiscais_auditoria
-    ├── id_nota          keyword   (sempre o id gerado pelo SQLite)
+    ├── id_nota          keyword   (sempre gerado pelo SQLite)
     ├── data_emissao     date      yyyy-MM-dd
     ├── valor_total      double
     ├── vendedor         object ┐ (ParticipanteDoc)
@@ -31,19 +31,10 @@ CÓDIGO: keyword com o valor original; .digitos = só dígitos (ignora . - / esp
 
 Regras:
   * _id = id_nota -> reinserir o mesmo id_nota SOBRESCREVE (não duplica).
-  * O SQLite é a única origem de escrita: todo documento tem `id_nota` (obrigatório). Não existe mais nota
-    criada só no Elastic nem os campos `origem` e `tipo_pessoa` (RN20).
+  * Toda nota nasce no SQLite. No sistema em execução, só o consumidor grava documentos.
+  * Os dados são gravados como vêm do SQLite (sem normalização); os analyzers só afetam a busca.
   * refresh=False é mais rápido em cargas; use True quando a leitura seguinte precisa ver a escrita.
 """
-# Entrega 2 (integrante 4, T4.3): `origem` e `tipo_pessoa` saíram do mapping, de `_preparar`, de `_query_filtros` e da
-# validação; `id_nota` passou a ser obrigatório (sempre do SQLite) e o texto só com dígitos também procura o `id_nota`.
-# Fica para o integrante 7 (T7.10): a função de bulk com `version` externa da carga em massa;
-# `create_notas_doc_em_lote` abaixo NÃO serve para ela como está.
-# ATENÇÃO (mapping `dynamic: strict`): um índice JÁ existente continua com o mapping antigo (com `origem`/`tipo_pessoa`).
-# Documentos novos sem esses campos entram sem problema, mas o mapping velho fica poluído. O desenho da entrega 2 resolve isso
-# sozinho: índice criado por outro banco ou por versão anterior é RECRIADO (integrador.preparar_indice, `_meta.banco_id`).
-# Após mexer no mapping, apague o índice local uma vez (`curl -X DELETE localhost:9200/notas_fiscais_auditoria`) e deixe a
-# carga recriá-lo.
 from elasticsearch import NotFoundError, helpers
 from elasticsearch_dsl import (Date, Document, Double, InnerDoc, Keyword, MetaField, Nested, Object, Q,
                                Search, Text, analyzer, char_filter, connections, normalizer, tokenizer)
@@ -95,7 +86,7 @@ class ItemNotaDoc(InnerDoc):
 
 
 class NotaFiscalDoc(Document):
-    id_nota = Keyword()   # sempre o id gerado pelo SQLite
+    id_nota = Keyword()
     data_emissao = Date(format="yyyy-MM-dd")
     valor_total = Double()
     vendedor = Object(ParticipanteDoc)
@@ -144,10 +135,6 @@ def criar_indice(es=None) -> None:
     es.indices.create(index=config.ES_INDEX, **corpo_indice())
 
 
-# [E2 T7.11 RN21 RN26] A carga em massa é disparada quando o índice foi (re)criado. Quem decide e registra isso é o integrador
-# (REF-A: `integrador.recriar_indice` = `odm.recriar_indice` + `put_mapping(_meta={"banco_id": ...})`; `integrador.preparar_indice`
-# devolve True se recriou). ARMADILHA: grave o marcador `carga_em_andamento` ANTES de chamar esta função; se o processo cair entre
-# "recriou o índice" e "gravou o marcador", o próximo start vê um índice válido e vazio e cai no caminho lento (milhares de eventos).
 def recriar_indice(es=None) -> None:
     """APAGA o índice (se existir) e o cria vazio com o mapping."""
     es = es or get_client()
@@ -156,9 +143,6 @@ def recriar_indice(es=None) -> None:
     _indices_verificados.add(config.ES_INDEX)
 
 
-# [E2 T7.11] ARMADILHA de corrida: o consumidor (`consumidor._garantir_indice`) e qualquer leitura (`_es()`) chamam isto e podem criar o
-# índice SEM o `_meta.banco_id`. O REF-A tolera: `preparar_indice` enxerga o índice sem `banco_id` igual e o recria. Funciona, mas
-# apaga o que o consumidor acabou de escrever; por isso a decisão de carga deve olhar o `banco_id`, não só "o índice existe".
 def garantir_indice(es=None) -> None:
     """Cria o índice se não existir (não apaga nada)."""
     es = es or get_client()
@@ -177,9 +161,6 @@ def _es():
 # ---------------------------------------------------------------------------
 # Validação
 # ---------------------------------------------------------------------------
-# `id_nota` é obrigatório: vem sempre do SQLite. O consumidor chama com `estrito=False` (só exige as chaves; nome/documento já
-# vêm do SQLite) e NÃO normaliza antes (RN19). Não valida `itens` não vazios aqui: nota sem item pode aparecer em dados
-# antigos e o evento não deve cair na DLQ por isso.
 def validar_nota(doc: dict, estrito: bool = True) -> None:
     """Levanta ValueError com mensagem legível. estrito=False só exige as chaves
     (usado na carga do relacional, que é a fonte da verdade)."""
@@ -196,7 +177,6 @@ def validar_nota(doc: dict, estrito: bool = True) -> None:
         raise ValueError("'itens' deve ser uma lista")
 
 
-# Sem `origem` e sem `id_nota` padrão: o documento daqui e o montado pela fila têm exatamente o mesmo formato (RN24).
 def _preparar(doc: dict, estrito: bool = True) -> dict:
     validar_nota(doc, estrito)
     d = dict(doc)
@@ -222,27 +202,14 @@ def _busca() -> Search:
     return Search(using=_es(), index=config.ES_INDEX)
 
 
-# [RN11 RN17] Depois da entrega 2 NENHUM código de produção chama esta função (o /crud grava no SQLite; só o consumidor e a
-# carga em massa escrevem no Elasticsearch). Ela fica para os testes e para depuração. O `_id` é sempre `str(id_nota)`.
 def create_nota_doc(dados: dict, refresh: bool = False) -> str:
-    """Grava uma nota. `id_nota` é obrigatório -> _id = id_nota (sobrescreve se já existir).
-    Devolve o _id (str)."""
+    """Grava uma nota com _id = id_nota (sobrescreve se já existir). Devolve o _id (str)."""
     d = _preparar(dados)
     doc = _documento(d, str(d["id_nota"]))
     doc.save(using=_es(), index=config.ES_INDEX, refresh=refresh, validate=False, skip_empty=False)
     return doc.meta.id
 
 
-# [E2 T7.9 T7.10 RN22 RN23 RN24 · NÃO REUTILIZAR COMO ESTÁ] Esta função grava SEM versão e em série. A carga em massa precisa de:
-#   * `_version = V0` e `_version_type = "external"` em CADA ação (RN23). Sem isso, um evento tardio da fila pode ser sobrescrito
-#     pela carga, ou a carga pode sobrescrever um evento mais novo (CA17).
-#   * `helpers.parallel_bulk(es, acoes, thread_count=4, chunk_size=1000, raise_on_error=False, raise_on_exception=False)`; é preciso
-#     CONSUMIR o gerador devolvido, senão nada é enviado.
-#   * contar sucesso e coletar os `id_nota` que falharam (RN25), e tratar 409 (conflito de versão) como SUCESSO: significa que o
-#     documento já está nesta versão ou numa mais nova (ver a seção "Retomada" da especificação).
-#   * `raise_on_error=True` daqui derruba a carga inteira no primeiro documento ruim, o oposto de CA19.
-# Prefira uma função NOVA (`carregar_em_lotes(docs, versao, ...)` no odm ou no integrador); `create_notas_doc_em_lote` pode
-# ser mantida para os testes de mapping. SEM REF-A.
 def create_notas_doc_em_lote(docs, tamanho_lote: int = 1000) -> int:
     """Carga em massa (bulk) usada pelo integrador. Devolve quantos documentos foram gravados.
     Levanta BulkIndexError se algum documento for rejeitado pelo mapping."""
@@ -267,26 +234,22 @@ def read_nota_doc(id_nota: str | int) -> dict | None:
     return {"_id": doc.meta.id, **doc.to_dict(skip_empty=False)}
 
 
-# Texto só com dígitos também procura o `id_nota` (igualdade exata, com boost alto para a nota vir primeiro). O id da nota
-# entra no /crud, mas NÃO no /busca (que usa outra montagem de consulta, em busca/consultas_es.py).
 def _query_filtros(filtros: dict | None) -> Q:
-    """filtros aceitos: texto (nome de participante, documento, nome de produto ou, se só dígitos, id da nota),
+    """filtros aceitos: texto (id da nota, nome de participante, documento ou nome de produto),
     data_inicial / data_final ('AAAA-MM-DD')."""
     f = filtros or {}
     must, filtro = [], []
     if f.get("texto"):
         t = f["texto"]
         digitos = "".join(c for c in t if c.isdigit()) or "-"
-        alternativas = [
+        por_id = [Q("term", id_nota={"value": t.strip(), "boost": 1000})] if t.strip().isdigit() else []
+        must.append(Q("bool", minimum_should_match=1, should=por_id + [
             Q("multi_match", query=t, fields=["vendedor.nome", "comprador.nome"], fuzziness="AUTO"),
             Q("term", **{"vendedor.documento.digitos": digitos}),
             Q("term", **{"comprador.documento.digitos": digitos}),
             Q("nested", path="itens",
               query=Q("match", **{"itens.nome_produto": {"query": t, "fuzziness": "AUTO"}})),
-        ]
-        if t.strip().isascii() and t.strip().isdigit():
-            alternativas.append(Q("term", id_nota={"value": t.strip(), "boost": 1000}))
-        must.append(Q("bool", minimum_should_match=1, should=alternativas))
+        ]))
     if f.get("data_inicial") or f.get("data_final"):
         intervalo = {"format": "yyyy-MM-dd"}
         if f.get("data_inicial"):
@@ -299,9 +262,6 @@ def _query_filtros(filtros: dict | None) -> Q:
     return Q("bool", must=must or [Q("match_all")], filter=filtro)
 
 
-# [E2 · FORA DA ESPECIFICAÇÃO, P2] Ordena só por `-data_emissao`. Várias notas do mesmo dia têm ordem indefinida entre uma página e a
-# seguinte (pode repetir ou pular nota ao paginar). Se quiser corrigir, acrescente um desempate estável (`.sort("-data_emissao", "-id_nota")`;
-# `id_nota` é keyword, então ordena como texto). Não altere sem combinar: os testes do /crud assumem a ordem atual.
 def read_notas_doc(filtros: dict | None = None, limit: int = 100, offset: int = 0) -> list[dict]:
     """Mais recentes primeiro. Cada item traz '_id'. (limit + offset <= 10000 no Elastic.)"""
     busca = _busca().query(_query_filtros(filtros)).sort("-data_emissao")[offset:offset + limit]
